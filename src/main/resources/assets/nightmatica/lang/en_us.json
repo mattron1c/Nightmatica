@@ -1,0 +1,12 @@
+{
+  "key.categories.nightmatica": "Nightmatica",
+  "key.category.nightmatica.main": "Nightmatica",
+  "key.nightmatica.menu": "Open menu",
+  "key.nightmatica.pos1": "Set pos1 (crosshair)",
+  "key.nightmatica.pos2": "Set pos2 (crosshair)",
+  "key.nightmatica.save": "Save selection",
+  "key.nightmatica.paste": "Paste placement",
+  "key.nightmatica.undo": "Undo last paste",
+  "key.nightmatica.place_here": "Move placement to me",
+  "key.nightmatica.toggle_render": "Toggle boxes"
+}

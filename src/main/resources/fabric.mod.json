@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "nightmatica",
+  "version": "V${version}",
+  "name": "Nightmatica",
+  "description": "Fast client-side schematic tool: select, save huge areas to .schem / .nightmatic / .litematic, and paste them back (direct in singleplayer, OP commands or WorldEdit/FAWE on servers).",
+  "authors": ["mattron1c"],
+  "contact": {
+    "homepage": "https://github.com/mattron1c/Nightmatica",
+    "sources": "https://github.com/mattron1c/Nightmatica",
+    "issues": "https://github.com/mattron1c/Nightmatica/issues"
+  },
+  "license": "AGPL-3.0-only",
+  "icon": "assets/nightmatica/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.nightmatica.NightmaticaClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "minecraft": "${mc}",
+    "java": ">=${java}",
+    "fabric-api": "*"
+  }
+}

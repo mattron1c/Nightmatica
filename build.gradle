@@ -1,0 +1,11 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.19.4' apply false
+    id 'net.fabricmc.fabric-loom' version '1.19.4' apply false
+}
+
+// gradlew dist : builds every version and collects the jars in dist/
+tasks.register('dist', Copy) {
+    subprojects.each { p -> from(p.layout.buildDirectory.dir('libs')) { include "Nightmatica-V${mod_version}+*.jar"; exclude '*-sources.jar', '*-dev.jar' } }
+    dependsOn subprojects.collect { "${it.path}:build" }
+    into 'dist'
+}

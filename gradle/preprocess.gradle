@@ -1,0 +1,61 @@
+/*
+ * One source tree for every Minecraft version. Lines between
+ *     //#if MC >= 12106   //#elseif MC >= 12102   //#else   //#endif
+ * are kept only when the condition is true for the version being built (12101 = 1.21.1, 260300 = 26.3).
+ */
+def mcId = project.mc_id.toInteger()
+
+static boolean cond(String c, int mc) {
+    c.split('&&').every { part ->
+        def m = part.trim() =~ /MC\s*(>=|<=|<|>|==|!=)\s*(\d+)/
+        if (!m.matches()) throw new GradleException("Bad condition: $c")
+        int v = m.group(2).toInteger()
+        switch (m.group(1)) {
+            case '>=': return mc >= v
+            case '<=': return mc <= v
+            case '<': return mc < v
+            case '>': return mc > v
+            case '==': return mc == v
+            default: return mc != v
+        }
+    }
+}
+
+tasks.register('preprocess') {
+    def srcDir = rootProject.file('src/main/java')
+    def outDir = layout.buildDirectory.dir('generated/java').get().asFile
+    inputs.dir srcDir
+    inputs.file rootProject.file('gradle/preprocess.gradle')
+    inputs.property 'mc', mcId
+    outputs.dir outDir
+    doLast {
+        delete outDir
+        srcDir.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+            def rel = srcDir.toPath().relativize(f.toPath()).toString()
+            def out = new StringBuilder()
+            def stack = []   // [active, anyTaken, parentActive]
+            boolean active = true
+            f.readLines('UTF-8').eachWithIndex { line, n ->
+                def t = line.trim()
+                if (t.startsWith('//#if ')) {
+                    def on = active && cond(t.substring(6), mcId)
+                    stack.push([on, on, active]); active = on; out << '\n'
+                } else if (t.startsWith('//#elseif ')) {
+                    def s = stack.pop(); def on = s[2] && !s[1] && cond(t.substring(10), mcId)
+                    stack.push([on, s[1] || on, s[2]]); active = on; out << '\n'
+                } else if (t == '//#else') {
+                    def s = stack.pop(); def on = s[2] && !s[1]
+                    stack.push([on, true, s[2]]); active = on; out << '\n'
+                } else if (t == '//#endif') {
+                    active = stack.pop()[2]; out << '\n'
+                } else out << (active ? line : '') << '\n'
+            }
+            if (stack) throw new GradleException("Unclosed //#if in $rel")
+            def text = out.toString()
+            if (mcId < 12111) text = text.replace('net.minecraft.resources.Identifier', 'net.minecraft.resources.ResourceLocation').replaceAll(/\bIdentifier\b/, 'ResourceLocation')
+            def o = new File(outDir, rel)
+            o.parentFile.mkdirs()
+            o.setText(text, 'UTF-8')
+        }
+    }
+}

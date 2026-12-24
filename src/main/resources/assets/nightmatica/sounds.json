@@ -1,0 +1,4 @@
+{
+  "menu.night": { "sounds": [ { "name": "nightmatica:music/night", "stream": true } ] },
+  "menu.drift": { "sounds": [ { "name": "nightmatica:music/drift", "stream": true } ] }
+}

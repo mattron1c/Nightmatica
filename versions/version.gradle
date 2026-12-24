@@ -1,0 +1,58 @@
+boolean unobf = project.mc_id.toInteger() >= 260000
+apply plugin: unobf ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'
+apply from: rootProject.file('gradle/preprocess.gradle')
+
+version = "V${mod_version}+mc${label}"
+group = maven_group
+base { archivesName = archives_base_name }
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    if (!unobf) mappings loom.officialMojangMappings()
+    add(unobf ? 'implementation' : 'modImplementation', "net.fabricmc:fabric-loader:${loader_version}")
+    add(unobf ? 'implementation' : 'modImplementation', "net.fabricmc.fabric-api:fabric-api:${fabric_api}")
+}
+
+sourceSets.main.java.srcDirs = [tasks.named('preprocess')]
+sourceSets.main.resources.srcDirs = [rootProject.file('src/main/resources')]
+
+processResources {
+    def vals = [version: mod_version, mc: mc_range, java: project.property('java_ver')]
+    inputs.properties vals
+    filesMatching('fabric.mod.json') { expand vals }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = project.property('java_ver').toInteger()
+    options.compilerArgs += ['-Xmaxerrs', '1000']
+}
+java { toolchain.languageVersion = JavaLanguageVersion.of(project.property('java_ver').toInteger()) }
+
+// developer tools stay out of the released jar
+tasks.named('jar') { exclude 'dev/nightmatica/dev/**' }
+
+if (System.getProperty('nm.smoke') != null) {
+    def dir = file('run')
+    dir.mkdirs()
+    new File(dir, 'options.txt').text = ['pauseOnLostFocus:false', 'onboardAccessibility:false', 'tutorialStep:none', 'guiScale:2', 'renderDistance:10',
+            'soundCategory_master:0.0', 'narrator:0', 'maxFps:60', 'skipMultiplayerWarning:true', 'joinedFirstServer:true'].join('\n')
+    loom.runs.client {
+        vmArgs '-Dnightmatica.smoke=true', '-Xmx3G'
+        if (System.getProperty('nm.gallery') != null) {
+            vmArgs '-Dnightmatica.gallery=true'
+            new File(dir, 'options.txt').text = new File(dir, 'options.txt').text.replace('guiScale:2', 'guiScale:3')
+            programArgs '--width', '1920', '--height', '1080', '--username', 'Steve'
+        } else programArgs '--width', '1280', '--height', '720'
+    }
+}
+
+// Format round-trip test without launching Minecraft: gradlew :mc1.21.11:formatTest
+tasks.register('formatTest', JavaExec) {
+    dependsOn 'classes'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.nightmatica.dev.FormatSelfTest'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    if (System.getProperty('nm.file') != null) systemProperty 'nm.file', System.getProperty('nm.file')
+    maxHeapSize = '6g'
+}
