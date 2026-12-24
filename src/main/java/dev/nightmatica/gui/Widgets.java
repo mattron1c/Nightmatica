@@ -6,7 +6,6 @@ import dev.nightmatica.compat.NmWidget;
 import dev.nightmatica.NmConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.network.chat.Component;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -62,14 +61,14 @@ public final class Widgets {
             g.translate(0, (1 - appear) * 6);
             draw(g, mx, my, d);
             long since = System.currentTimeMillis() - rippleAt;
-            if (since < 450 && rippleRadius() > 0) {
+            if (since < 450 && !(this instanceof Button) && rippleRadius() > 0) {
                 float t = since / 450f;
                 // a flash in the widget's own shape: a clipped circle would poke out of the rounded corners
-                Ui.round(g, getX(), getY(), width, height, this instanceof Button b ? b.radius : 6, Theme.alpha(0xFFFFFFFF, 0.18f * (1 - Ui.easeOutCubic(t))));
+                Ui.round(g, getX(), getY(), width, height, height / 2, Theme.alpha(0xFFFFFFFF, 0.18f * (1 - Ui.easeOutCubic(t))));
             }
             g.pop();
             Ui.alpha = old;
-            if (tip != null && isHovered() && hover > 0.85f) g.tooltip(font(), font().split(Component.literal(tip), 220), mx, my);
+            if (tip != null && isHovered() && hover > 0.85f) NightScreen.tip = tip;
         }
 
         protected int rippleRadius() { return Math.max(width, height); }
@@ -92,7 +91,6 @@ public final class Widgets {
         private final Style style;
         private final Supplier<String> dynamic;
         public boolean selected;
-        public int radius = 6;
         private float sel = -1;
 
         public Button(int x, int y, int w, int h, String label, Style style, Runnable action) {
@@ -104,44 +102,15 @@ public final class Widgets {
             this.action = action;
             this.style = style;
             this.dynamic = dynamic;
-            if (style == Style.CHIP || style == Style.ICON) radius = h / 2;
         }
 
         @Override
         protected void draw(Gfx g, int mx, int my, float dt) {
-            int x = getX(), y = getY(), w = width, h = height, r = radius;
             if (sel < 0) sel = selected ? 1 : 0;
             sel = Ui.approach(sel, selected ? 1f : 0f, 14f, dt);
-            String label = dynamic != null ? dynamic.get() : getMessage().getString();
-            Font f = font();
             float old = Ui.alpha;
             if (!active) Ui.alpha *= 0.4f;
-            int text = Theme.TEXT;
-            switch (style) {
-                case PRIMARY -> {
-                    Ui.shadow(g, x, y + 1, w, h, 4, Theme.alpha(Theme.ACCENT, 0.22f + 0.35f * hover));
-                    Ui.roundGradient(g, x, y, w, h, r, Theme.brighten(Theme.ACCENT, 0.1f * hover), Theme.brighten(Theme.ACCENT2, 0.12f * hover));
-                    Ui.rect(g, x + r, y + 1, w - 2 * r, 1, 0x30FFFFFF);
-                }
-                case DANGER -> Ui.card(g, x, y, w, h, r, Theme.lerp(0xFF2A1A24, 0xFF4A1E30, hover), Theme.lerp(0xFF5A2A3C, Theme.BAD, hover));
-                case CHIP -> {
-                    Ui.card(g, x, y, w, h, r, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hover));
-                    if (sel > 0.01f) Ui.round(g, x, y, w, h, r, Theme.alpha(Theme.ACCENT, sel));
-                    text = Theme.lerp(Theme.lerp(Theme.MUTED, Theme.TEXT, hover), 0xFFFFFFFF, sel);
-                }
-                case ICON -> {
-                    float k = Math.max(hover, sel);
-                    if (k > 0.01f) Ui.round(g, x, y, w, h, r, Theme.alpha(Theme.CARD_HI, k));
-                    text = Theme.lerp(Theme.MUTED, selected ? Theme.ACCENT2 : Theme.TEXT, k);
-                }
-                case FLAT -> {
-                    if (hover > 0.01f) Ui.round(g, x, y, w, h, r, Theme.alpha(Theme.CARD_HI, hover));
-                    text = Theme.lerp(Theme.MUTED, Theme.TEXT, hover);
-                }
-                default -> Ui.card(g, x, y, w, h, r, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hover));
-            }
-            String s = Ui.clip(f, label, w - 6);
-            Ui.text(g, f, s, x + (w - f.width(s)) / 2, y + (h - 8) / 2 + 1, text, style == Style.PRIMARY);
+            Ui.button(g, getX(), getY(), width, height, dynamic != null ? dynamic.get() : getMessage().getString(), style, hover, press, sel);
             Ui.alpha = old;
         }
 
@@ -155,7 +124,7 @@ public final class Widgets {
     public static class Toggle extends Base {
         private final BooleanSupplier get;
         private final Consumer<Boolean> set;
-        private float knob;
+        private float knob, speed;
 
         public Toggle(int x, int y, int w, int h, String label, BooleanSupplier get, Consumer<Boolean> set) {
             super(x, y, w, h, label);
@@ -167,18 +136,24 @@ public final class Widgets {
         @Override
         protected void draw(Gfx g, int mx, int my, float dt) {
             boolean on = get.getAsBoolean();
-            knob = Ui.approach(knob, on ? 1 : 0, 14f, dt);
-            float k = Ui.easeInOut(knob);
+            // a spring: overshoots a little and settles
+            if (Anim.enabled()) for (int i = 0; i < 4; i++) {
+                float s = Math.min(0.05f, dt) / 4;
+                speed += (((on ? 1 : 0) - knob) * 340 - speed * 25) * s;
+                knob += speed * s;
+            } else { knob = on ? 1 : 0; speed = 0; }
+            float k = Math.max(0, Math.min(1, knob));
             int x = getX(), y = getY(), w = width, h = height;
-            Ui.card(g, x, y, w, h, 6, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover * 0.7f), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hover));
+            Ui.card(g, x, y, w, h, h / 2, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover * 0.6f), Theme.BORDER);
             Font f = font();
-            Ui.text(g, f, Ui.clip(f, getMessage().getString(), w - 42), x + 8, y + (h - 8) / 2 + 1,
+            Ui.text(g, f, Ui.clip(f, getMessage().getString(), w - 50), x + 11, y + (h - 8) / 2 + 1,
                     Theme.lerp(Theme.MUTED, Theme.TEXT, 0.55f + 0.45f * Math.max(k, hover)), false);
-            int sw = 24, sh = 12, sx = x + w - sw - 7, sy = y + (h - sh) / 2;
-            if (k > 0.02f) Ui.shadow(g, sx, sy, sw, sh, 3, Theme.alpha(Theme.ACCENT, 0.3f * k));
-            Ui.round(g, sx, sy, sw, sh, 6, Theme.lerp(0xFF2E3446, Theme.ACCENT, k));
-            int kx = sx + 6 + Math.round((sw - 12) * k);
-            Ui.circle(g, kx, sy + 6, 5, 0xFFF5F7FF);
+            int sw = 26, sh = 12;
+            float sx = x + w - sw - 6, sy = y + (h - sh) / 2f, a = Math.max(0, Math.min(1, knob));
+            Ui.pane(sx, sy, sw, sh, sh / 2f).tint(Theme.lerp(0x30FFFFFF, Theme.alpha(Theme.ACCENT, 0.9f), a)).shadow(0).bend(0.4f);
+            // the knob stretches while it moves, like a drop
+            float st = Math.min(6, Math.abs(speed) * 0.55f) + hover;
+            Ui.pane(sx + 1 + a * (sw - 12) - st / 2, sy + 1, 10 + st, sh - 2, sh / 2f - 1).tint(0xDCFFFFFF).shadow(0.4f).bend(0.5f);
         }
 
         @Override protected int rippleRadius() { return 0; }
@@ -207,22 +182,22 @@ public final class Widgets {
         @Override
         protected void draw(Gfx g, int mx, int my, float dt) {
             int x = getX(), y = getY(), w = width, h = height;
-            Ui.card(g, x, y, w, h, 6, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover * 0.7f), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hover));
+            Ui.card(g, x, y, w, h, h / 2, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover * 0.6f), Theme.BORDER);
             Font f = font();
             int i = Math.max(0, Math.min(options.length - 1, get.getAsInt()));
             if (lastIndex != -1 && lastIndex != i) slide = 1f;
             lastIndex = i;
             slide = Ui.approach(slide, 0, 14f, dt);
             String v = options[i];
-            int vw = f.width(v);
+            int vw = Ui.w(v);
             String label = getMessage().getString();
-            if (!label.isEmpty()) Ui.text(g, f, Ui.clip(f, label, w - vw - 30), x + 8, y + (h - 8) / 2 + 1, Theme.MUTED, false);
-            int vx = label.isEmpty() ? x + (w - vw) / 2 : x + w - vw - 16;
+            if (!label.isEmpty()) Ui.text(g, f, Ui.clip(f, label, w - vw - 36), x + 11, y + (h - 8) / 2 + 1, Theme.MUTED, false);
+            int vx = label.isEmpty() ? x + (w - vw) / 2 : x + w - vw - 19;
             float old = Ui.alpha;
             Ui.alpha *= 1 - slide;
             Ui.text(g, f, v, vx + (int) (slide * 8), y + (h - 8) / 2 + 1, Theme.ACCENT2, false);
             Ui.alpha = old;
-            if (!label.isEmpty()) Ui.text(g, f, "›", x + w - 10, y + (h - 8) / 2 + 1, Theme.lerp(Theme.DIM, Theme.TEXT, hover), false);
+            if (!label.isEmpty()) Ui.text(g, f, "›", x + w - 16, y + (h - 8) / 2 + 1, Theme.lerp(Theme.DIM, Theme.TEXT, hover), false);
         }
 
         @Override
@@ -241,7 +216,8 @@ public final class Widgets {
         private final DoubleSupplier get;
         private final DoubleConsumer set;
         private final java.util.function.DoubleFunction<String> fmt;
-        private float shown = -1;
+        private float shown = -1, grab;
+        private boolean held;
 
         public Slider(int x, int y, int w, int h, String label, double min, double max, double step,
                       DoubleSupplier get, DoubleConsumer set, java.util.function.DoubleFunction<String> fmt) {
@@ -253,28 +229,28 @@ public final class Widgets {
         @Override
         protected void draw(Gfx g, int mx, int my, float dt) {
             int x = getX(), y = getY(), w = width, h = height;
-            Ui.card(g, x, y, w, h, 6, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover * 0.7f), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hover));
+            Ui.card(g, x, y, w, h, h / 2, Theme.lerp(Theme.CARD, Theme.CARD_HI, hover * 0.6f), Theme.BORDER);
             Font f = font();
             double v = get.getAsDouble();
             float frac = (float) ((v - min) / (max - min));
             if (shown < 0) shown = frac;
             shown = Ui.approach(shown, frac, 18f, dt);
             String val = fmt.apply(v);
-            Ui.text(g, f, Ui.clip(f, getMessage().getString(), w - f.width(val) - 20), x + 8, y + 4, Theme.MUTED, false);
-            Ui.text(g, f, val, x + w - 8 - f.width(val), y + 4, Theme.ACCENT2, false);
-            int tx = x + 8, tw = w - 16, ty = y + h - 6;
-            Ui.round(g, tx, ty - 1, tw, 3, 1, 0xFF2E3446);
-            int fw = Math.round(tw * shown);
-            if (fw > 2) Ui.roundGradient(g, tx, ty - 1, fw, 3, 1, Theme.ACCENT, Theme.ACCENT2);
-            int kx = tx + fw;
-            if (hover > 0.05f) Ui.glow(g, kx, ty, 18, Theme.alpha(Theme.ACCENT2, 0.5f * hover));
-            Ui.circle(g, kx, ty, 3 + Math.round(hover), 0xFFF5F7FF);
+            Ui.text(g, f, Ui.clip(f, getMessage().getString(), w - Ui.w(val) - 26), x + 11, y + 3, Theme.MUTED, false);
+            Ui.text(g, f, val, x + w - 11 - Ui.w(val), y + 3, Theme.ACCENT2, false);
+            int tx = x + 11, tw = w - 22;
+            float ty = y + h - 6.5f, fw = tw * shown;
+            Ui.pane(tx, ty - 1.5f, tw, 3, 1.5f).tint(0x60000000).shadow(0).bend(0.2f);
+            Ui.pane(tx, ty - 1.5f, Math.max(3, fw), 3, 1.5f).tint(Theme.alpha(Theme.ACCENT2, 0.95f)).shadow(0).bend(0.2f);
+            grab = Ui.approach(grab, held ? 1 : 0, 14f, dt);
+            float s = 4 + hover * 0.8f + grab * 1.4f;
+            Ui.pane(tx + fw - s * 1.3f, ty - s, s * 2.6f, s * 2, s).tint(Theme.lerp(0xE8FFFFFF, 0x60FFFFFF, grab)).shadow(0.5f).bend(0.8f);
         }
 
         @Override protected int rippleRadius() { return 0; }
 
         private void setFrom(double mouseX) {
-            double frac = (mouseX - getX() - 8) / (width - 16.0);
+            double frac = (mouseX - getX() - 11) / (width - 22.0);
             frac = Math.max(0, Math.min(1, frac));
             double v = min + (max - min) * frac;
             v = Math.round(v / step) * step;
@@ -282,13 +258,13 @@ public final class Widgets {
         }
 
         @Override
-        protected void pressed(double mx, double my, int button) { setFrom(mx); }
+        protected void pressed(double mx, double my, int button) { held = true; setFrom(mx); }
 
         @Override
         protected void dragged(double mx, double my) { setFrom(mx); }
 
         @Override
-        protected void released() { NmConfig.save(); }
+        protected void released() { held = false; NmConfig.save(); }
     }
 
     /** Vanilla text box (selection, clipboard and IME all work) wearing the theme. */
@@ -313,7 +289,6 @@ public final class Widgets {
             setBordered(false);
             setMaxLength(160);
             setValue(value);
-            setTextColor(Theme.TEXT);
             setResponder(onChange);
         }
 
@@ -333,10 +308,41 @@ public final class Widgets {
             boolean focus = isFocused();
             focusAnim = Ui.approach(focusAnim, focus ? 1 : 0, 14f, dt);
             boolean hov = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
-            if (focusAnim > 0.02f) Ui.shadow(g, bx, by, bw, bh, 4, Theme.alpha(Theme.ACCENT, 0.32f * focusAnim));
-            Ui.card(g, bx, by, bw, bh, 7, Theme.FIELD, Theme.lerp(hov ? Theme.BORDER_HI : Theme.BORDER, Theme.ACCENT, focusAnim));
-            if (icon != null) Ui.text(g, font(), icon, bx + 8, getY(), Theme.lerp(Theme.DIM, Theme.ACCENT2, focusAnim), false);
-            if (getValue().isEmpty() && !focus) Ui.text(g, font(), label, getX(), getY(), Theme.DIM, false);
+            Ui.pane(bx, by, bw, bh, Math.min(bh / 2f, 12)).tint(Theme.lerp(Theme.FIELD, 0x60000010, focusAnim)).edge(Theme.alpha(Theme.ACCENT2, focusAnim * 0.9f))
+                    .glow(hov ? 0.05f : 0).shadow(0.15f);
+            int ty = by + padT - 1;
+            if (icon != null) Ui.text(g, font(), icon, bx + 8, ty, Theme.lerp(Theme.DIM, Theme.ACCENT2, focusAnim), false);
+            String v = getValue();
+            int x0 = bx + padL, room = bw - padL - 8, cur = Math.min(getCursorPosition(), v.length());
+            if (v.isEmpty()) {
+                Ui.text(g, font(), Ui.clip(font(), label, room - 4), x0 + (focus ? 4 : 0), ty, Theme.DIM, false);
+                if (!focus) return;
+            }
+            // keep the caret in view
+            from = Math.min(from, Math.min(cur, v.length()));
+            while (from < cur && Ui.w(v.substring(from, cur)) > room - 2) from++;
+            while (from > 0 && Ui.w(v.substring(from - 1)) <= room - 2) from--;
+            int to = v.length();
+            while (to > from && Ui.w(v.substring(from, to)) > room) to--;
+            String h = getHighlighted();
+            if (focus && !h.isEmpty()) {
+                int a = v.startsWith(h, cur) ? cur : Math.max(0, cur - h.length()), b = a + h.length();
+                a = Math.max(from, a); b = Math.min(to, b);
+                if (b > a) Ui.rect(g, x0 + Ui.w(v.substring(from, a)), ty - 1, Ui.w(v.substring(a, b)) + 1, 10, Theme.alpha(Theme.ACCENT, 0.75f));
+            }
+            Ui.text(g, font(), v.substring(from, to), x0, ty, Theme.TEXT, false);
+            if (focus && (System.currentTimeMillis() / 500 & 1) == 0) Ui.rect(g, x0 + Ui.w(v.substring(from, Math.max(from, cur))), ty - 1, 1, 10, Theme.TEXT);
+        }
+
+        private int from;
+
+        /** Puts the caret where the mouse is. Minecraft would measure with its own, narrower letters. */
+        public void caret(double mx, boolean select) {
+            String v = getValue();
+            int i = from;
+            double x = mx - boxX() - padL;
+            while (i < v.length() && (Ui.w(v.substring(from, i)) + Ui.w(v.substring(from, i + 1))) / 2.0 < x) i++;
+            moveCursorTo(i, select);
         }
 
         @Override

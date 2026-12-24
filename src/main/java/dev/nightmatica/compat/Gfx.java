@@ -32,17 +32,31 @@ public final class Gfx {
     public Gfx(GuiGraphics raw) { this.raw = raw; }
     //#endif
 
+    // ---- the glass pass ----
+
+    /** While true nothing is drawn: the menu lays itself out once just to find out where its glass goes. */
+    public static boolean silent;
+    /** Where drawing currently lands on the screen: {offset x, offset y, scale}. Turning is not tracked. */
+    private static float ox, oy, sc = 1;
+    private static final java.util.ArrayDeque<float[]> STACK = new java.util.ArrayDeque<>();
+
+    public static void reset() { STACK.clear(); ox = oy = 0; sc = 1; }
+    public static float screenX(float x) { return ox + x * sc; }
+    public static float screenY(float y) { return oy + y * sc; }
+    public static float screenScale() { return sc; }
+
     public int guiWidth() { return raw.guiWidth(); }
 
     // ---- shapes ----
 
-    public void fill(int x0, int y0, int x1, int y1, int argb) { raw.fill(x0, y0, x1, y1, argb); }
+    public void fill(int x0, int y0, int x1, int y1, int argb) { if (silent) return; raw.fill(x0, y0, x1, y1, argb); }
 
     /** Top-to-bottom gradient. */
-    public void fillGradient(int x0, int y0, int x1, int y1, int top, int bottom) { raw.fillGradient(x0, y0, x1, y1, top, bottom); }
+    public void fillGradient(int x0, int y0, int x1, int y1, int top, int bottom) { if (silent) return; raw.fillGradient(x0, y0, x1, y1, top, bottom); }
 
     /** Left-to-right gradient: the vertical one drawn sideways, so it is perfectly smooth. */
     public void fillGradientH(int x0, int y0, int x1, int y1, int left, int right) {
+        if (silent) return;
         push();
         translate(x0, y1);
         rotate((float) (-Math.PI / 2));
@@ -52,6 +66,7 @@ public final class Gfx {
 
     /** Draws the texture region (u, v, uw, vh) of a (tw x th) texture into (x, y, w, h), tinted. */
     public void blit(Identifier tex, int x, int y, float u, float v, int w, int h, int uw, int vh, int tw, int th, int argb) {
+        if (silent) return;
         //#if MC >= 12106
         raw.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, u, v, w, h, uw, vh, tw, th, argb);
         //#elseif MC >= 12102
@@ -68,6 +83,7 @@ public final class Gfx {
     // ---- text ----
 
     public void drawString(Font f, String s, int x, int y, int argb, boolean shadow) {
+        if (silent) return;
         //#if MC >= 260100
         raw.text(f, s, x, y, argb, shadow);
         //#else
@@ -76,6 +92,7 @@ public final class Gfx {
     }
 
     public void drawString(Font f, FormattedCharSequence s, int x, int y, int argb, boolean shadow) {
+        if (silent) return;
         //#if MC >= 260100
         raw.text(f, s, x, y, argb, shadow);
         //#else
@@ -84,6 +101,7 @@ public final class Gfx {
     }
 
     public void tooltip(Font f, List<FormattedCharSequence> lines, int mx, int my) {
+        if (silent) return;
         //#if MC >= 12106
         raw.setTooltipForNextFrame(f, lines, mx, my);
         //#else
@@ -93,6 +111,7 @@ public final class Gfx {
     }
 
     public void face(LocalPlayer p, int x, int y, int size) {
+        if (silent) return;
         //#if MC >= 260100
         PlayerFaceExtractor.extractRenderState(raw, p.getSkin(), x, y, size);
         //#else
@@ -103,6 +122,8 @@ public final class Gfx {
     // ---- transforms ----
 
     public void push() {
+        STACK.push(new float[]{ox, oy, sc});
+        if (silent) return;
         //#if MC >= 12106
         raw.pose().pushMatrix();
         //#else
@@ -111,6 +132,9 @@ public final class Gfx {
     }
 
     public void pop() {
+        float[] o = STACK.isEmpty() ? new float[]{0, 0, 1} : STACK.pop();
+        ox = o[0]; oy = o[1]; sc = o[2];
+        if (silent) return;
         //#if MC >= 12106
         raw.pose().popMatrix();
         //#else
@@ -119,6 +143,8 @@ public final class Gfx {
     }
 
     public void translate(float x, float y) {
+        ox += x * sc; oy += y * sc;
+        if (silent) return;
         //#if MC >= 12106
         raw.pose().translate(x, y);
         //#else
@@ -127,6 +153,8 @@ public final class Gfx {
     }
 
     public void scale(float x, float y) {
+        sc *= x;
+        if (silent) return;
         //#if MC >= 12106
         raw.pose().scale(x, y);
         //#else
@@ -135,6 +163,7 @@ public final class Gfx {
     }
 
     public void rotate(float rad) {
+        if (silent) return;
         //#if MC >= 12106
         raw.pose().rotate(rad);
         //#else
@@ -145,6 +174,7 @@ public final class Gfx {
     // ---- clipping & layers ----
 
     public void enableScissor(int x0, int y0, int x1, int y1) {
+        if (silent) return;
         //#if MC < 12104
         // these versions ignore the current transform when clipping
         var m = raw.pose().last().pose();
@@ -156,10 +186,11 @@ public final class Gfx {
         //#endif
     }
 
-    public void disableScissor() { raw.disableScissor(); }
+    public void disableScissor() { if (silent) return; raw.disableScissor(); }
 
     /** Everything drawn after this is on top of everything before. */
     public void layer() {
+        if (silent) return;
         //#if MC >= 12106
         raw.nextStratum();
         //#else

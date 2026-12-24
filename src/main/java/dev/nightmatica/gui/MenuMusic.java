@@ -74,6 +74,17 @@ public final class MenuMusic {
         if (wanted && NmConfig.get().music) start(pickFirst());
     }
 
+    /** On to the next track. */
+    public static void skip() {
+        NmConfig c = NmConfig.get();
+        int now = current == null ? nextTrack : current.index;
+        if (c.musicTrack >= 0) c.musicTrack = (c.musicTrack + 1) % TRACKS.length;
+        else nextTrack = (now + 1) % TRACKS.length;
+        c.music = true;
+        NmConfig.save();
+        restart();
+    }
+
     private static int pickFirst() {
         int pref = NmConfig.get().musicTrack;
         if (pref >= 0 && pref < TRACKS.length) return pref;

@@ -2,33 +2,33 @@ package dev.nightmatica.gui;
 
 import dev.nightmatica.NmConfig;
 
-/** Dark slate glass with one accent colour (picked in Appearance). */
+/** Clear glass with one accent colour (picked in Appearance). */
 public final class Theme {
     private Theme() {}
 
-    public static final String[] ACCENT_NAMES = {"Midnight Blue", "Violet", "Aurora", "Rose", "Mint", "Amber"};
+    public static final String[] ACCENT_NAMES = {"Midnight Blue", "Violet", "Aurora", "Rose", "Mint", "Amber", "Crimson", "Moonstone"};
     private static final int[][] ACCENTS = {
-            {0xFF3D63FF, 0xFF5C8DFF},
+            {0xFF3D78FF, 0xFF7FB2FF},
             {0xFF8A5CFF, 0xFFB48CFF},
             {0xFF2BB5D8, 0xFF6FE3C8},
             {0xFFE2557E, 0xFFFF8FA8},
             {0xFF2FBF85, 0xFF7CE0A8},
             {0xFFE69A2E, 0xFFFFC46B},
+            {0xFFD8323F, 0xFFFF7A6B},
+            {0xFF7F8DB0, 0xFFD5DEF5},
     };
 
-    public static final int BG = 0xF0141821;
-    public static final int SIDEBAR = 0xF8111520;
-    public static final int PANEL = 0xF2181C27;
-    public static final int PANEL_EDGE = 0xFF2A3142;
-    public static final int CARD = 0xFF1F2431;
-    public static final int CARD_HI = 0xFF272D3D;
-    public static final int CARD_PRESS = 0xFF2E3548;
-    public static final int FIELD = 0xFF151924;
-    public static final int BORDER = 0xFF2C3345;
-    public static final int BORDER_HI = 0xFF465170;
-    public static final int TEXT = 0xFFE9EDF7;
-    public static final int MUTED = 0xFF9BA5BA;
-    public static final int DIM = 0xFF68728A;
+    // everything on the glass is see-through white, so it takes on the colours behind it
+    /** Tint of the big panes; smaller panes on top start from the same colour. */
+    public static final int PANEL = 0x780A0F20, VEIL = 0x5A0A0F20;
+    /** Tint of windows that float above the page. */
+    public static final int SHEET = 0x960C1124;
+    public static final int CARD = 0x12FFFFFF, CARD_HI = 0x34FFFFFF;
+    public static final int FIELD = 0x46000010, WELL = 0x50000010, TRACK = 0x3CFFFFFF;
+    public static final int BORDER = 0x00FFFFFF, BORDER_HI = 0x50FFFFFF;
+    public static final int TEXT = 0xFFFFFFFF, MUTED = 0xC4FFFFFF, DIM = 0x90FFFFFF;
+    /** Cards drawn over the running game, where there is no glass picture to show. */
+    public static final int HUD = 0xB4101528, HUD_EDGE = 0x3CFFFFFF;
     public static final int GOOD = 0xFF4FD49A;
     public static final int BAD = 0xFFFF5F7A;
     public static final int WARN = 0xFFFFC46B;

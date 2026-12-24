@@ -32,29 +32,24 @@ public final class Toasts {
             float in = Ui.easeOutBack(age / 320f);
             float out = Ui.clamp01((LIFE - age) / 400f);
             float a = Math.min(Ui.clamp01(age / 200f), out);
-            List<net.minecraft.util.FormattedCharSequence> lines = f.split(net.minecraft.network.chat.Component.literal(t.text), maxW - 26);
-            if (lines.size() > 3) lines = lines.subList(0, 3);
-            int h = 10 + lines.size() * 10;
+            List<String> lines = Ui.wrap(t.text, maxW - 34, 3);
+            int h = 12 + lines.size() * 10;
             int w = 0;
-            for (var l : lines) w = Math.max(w, f.width(l));
-            w += 26;
+            for (String l : lines) w = Math.max(w, Ui.w(l));
+            w += 36;
             int x = right - w + (int) ((1 - in) * 30);
             y -= h;
             float old = Ui.alpha;
             Ui.alpha *= a;
-            Ui.shadow(g, x, y, w, h, 6, 0x66000000);
-            Ui.round(g, x, y, w, h, 7, 0xF61C2130);
-            Ui.roundOutline(g, x, y, w, h, 7, Theme.alpha(t.color, 0.55f));
-            Ui.round(g, x + 6, y + 5, 3, h - 10, 1, t.color);
-            int ty = y + 6;
-            for (var l : lines) {
-                int c = Ui.a(Theme.TEXT);
-                if ((c >>> 24) > 8) g.drawString(f, l, x + 16, ty, c, false);
-                ty += 10;
-            }
+            Ui.sheet(g, x, y, w, h, Math.min(14, h / 2));
+            int rgb = t.color & 0xFFFFFF;
+            char icon = rgb == dev.nightmatica.Nightmatica.BAD || t.color == Theme.BAD ? '\u2715' : rgb == dev.nightmatica.Nightmatica.WARN ? '\u26a0' : rgb == dev.nightmatica.Nightmatica.GOOD || t.color == Theme.GOOD ? '\u2714' : '\u2726';
+            Ui.icon(g, icon, x + 15, y + h / 2f, 11, t.color, 0);
+            int ty = y + 7;
+            for (String l : lines) { Ui.text(g, f, l, x + 27, ty, Theme.TEXT, false); ty += 10; }
             // progress line showing remaining time
             float life = 1 - age / (float) LIFE;
-            Ui.rect(g, x + 8, y + h - 2, (int) ((w - 16) * life), 1, Theme.alpha(t.color, 0.6f));
+            Ui.rect(g, x + 14, y + h - 3, (int) ((w - 28) * life), 1, Theme.alpha(t.color, 0.6f));
             Ui.alpha = old;
             y -= 6;
         }

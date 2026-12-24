@@ -45,7 +45,7 @@ public final class ServerJob extends Job {
     @Override
     public void tick(long deadline) {
         if (finished()) return;
-        if (!NightNet.available()) { fail("Left the server / FAWE-Night is gone"); return; }
+        if (!NightNet.available()) { fail("Left the server / NightmaticaSRV is gone"); return; }
         if (step != Step.HASH && step != Step.SEND && System.currentTimeMillis() - lastHeard > 120_000) {
             fail("The server stopped answering");
             return;
@@ -188,7 +188,7 @@ public final class ServerJob extends Job {
         if (ok) {
             if (action == NightNet.ACT_PASTE) NightNet.serverUndos++;
             finish(State.DONE, msg);
-            Nightmatica.good("FAWE-Night: " + msg);
+            Nightmatica.good("NightmaticaSRV: " + msg);
         } else fail(msg);
     }
 
@@ -199,7 +199,7 @@ public final class ServerJob extends Job {
         closeFile();
         if (finished()) return;
         finish(State.FAILED, why);
-        Nightmatica.bad("FAWE-Night: " + why);
+        Nightmatica.bad("NightmaticaSRV: " + why);
     }
 
     private void closeFile() {

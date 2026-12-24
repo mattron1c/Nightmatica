@@ -19,6 +19,10 @@ public final class Tex {
 
     //#if MC >= 12111
     private static final class Linear extends DynamicTexture {
+        Linear(String label, int w, int h) {
+            super(() -> label, w, h, true);
+            this.sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+        }
         Linear(String label, NativeImage img) {
             super(() -> label, img);
             this.sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
@@ -67,12 +71,19 @@ public final class Tex {
         public final int w, h;
         private final DynamicTexture tex;
 
-        public Live(Identifier id, int w, int h) {
+        public Live(Identifier id, int w, int h) { this(id, w, h, false); }
+
+        /** @param linear smooth scaling */
+        public Live(Identifier id, int w, int h, boolean linear) {
             this.id = id; this.w = w; this.h = h;
-            //#if MC >= 12105
+            //#if MC >= 12111
+            tex = linear ? new Linear("nightmatica live", w, h) : new DynamicTexture(() -> "nightmatica live", w, h, true);
+            //#elseif MC >= 12105
             tex = new DynamicTexture(() -> "nightmatica live", w, h, true);
+            if (linear) tex.setFilter(true, false);
             //#else
             tex = new DynamicTexture(w, h, true);
+            if (linear) tex.setFilter(true, false);
             //#endif
             Minecraft.getInstance().getTextureManager().register(id, tex);
         }

@@ -62,16 +62,6 @@ public abstract class NmScreen extends Screen {
         //#endif
     }
 
-    protected void blur(Gfx g, float pt) {
-        //#if MC >= 12106
-        g.raw.blurBeforeThisStratum();
-        //#elseif MC >= 12102
-        renderBlurredBackground();
-        //#else
-        renderBlurredBackground(pt);
-        //#endif
-    }
-
     //#if MC >= 260100
     @Override public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float pt) { drawBack(new Gfx(g), mx, my, pt); }
     @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float pt) { drawScreen(new Gfx(g), mx, my, pt); }

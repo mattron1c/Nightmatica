@@ -92,6 +92,7 @@ public final class Actions {
             where = "at your feet";
         }
         placement = new Placement(clip, file, at);
+        edited = false;
         int unknown = dev.nightmatica.io.StateCodec.unknownStates;
         Nightmatica.good("Loaded " + clip.meta.name + " (" + Fmt.dims(clip.sizeX, clip.sizeY, clip.sizeZ) + ") " + where
                 + ". Move it in the menu, then Paste." + (unknown > 0 ? " " + unknown + " unknown block types became air." : ""));
@@ -108,6 +109,11 @@ public final class Actions {
         }
         if (JobManager.busy(PasteJob.class)) {
             Nightmatica.bad("A paste is already running. /nightmatica cancel stops it.");
+            return null;
+        }
+        if (forced == null && serverPasteAvailable() && edited) {
+            Nightmatica.msg("Saving your swapped blocks to a new file first, then it is sent to the server.");
+            saveCopy(() -> paste(null));
             return null;
         }
         if (forced == null && serverPasteAvailable()) {
@@ -163,13 +169,13 @@ public final class Actions {
                 p.origin.getX(), p.origin.getY(), p.origin.getZ(), p.rotation.ordinal(), mirror, flags);
         JobManager.start(new dev.nightmatica.net.ServerJob("Server paste: " + p.name, p.file, dev.nightmatica.net.NightNet.ACT_PASTE, params));
         if (!c.fullReplace && (c.fluidMode != 0 || c.replaceMode != 0)) Nightmatica.warn("Server pastes ignore the Fluids and Replace settings.");
-        Nightmatica.msg("Pasting " + p.name + " on the server through FAWE-Night (no chat commands). /nightmatica undo reverts it.");
+        Nightmatica.msg("Pasting " + p.name + " on the server through NightmaticaSRV (no chat commands). /nightmatica undo reverts it.");
     }
 
     /** Uploads a schematic to the server's FAWE schematics folder (action STORE or LOAD into the FAWE clipboard). */
     public static void upload(Path file, boolean loadClipboard) {
         var b = dev.nightmatica.net.NightNet.backend();
-        if (b == null) { Nightmatica.bad("This server does not run FAWE-Night."); return; }
+        if (b == null) { Nightmatica.bad("This server does not run NightmaticaSRV."); return; }
         if (!b.canUpload()) { Nightmatica.bad("You don't have permission to upload here (fawenight.upload)."); return; }
         JobManager.start(new dev.nightmatica.net.ServerJob("Upload: " + file.getFileName(), file,
                 loadClipboard ? dev.nightmatica.net.NightNet.ACT_LOAD : dev.nightmatica.net.NightNet.ACT_STORE, null));
@@ -178,7 +184,7 @@ public final class Actions {
     public static void undo() {
         if (dev.nightmatica.net.NightNet.available() && dev.nightmatica.net.NightNet.serverUndos > 0) {
             dev.nightmatica.net.NightNet.undo();
-            Nightmatica.msg("Asked FAWE-Night to undo the last server paste...");
+            Nightmatica.msg("Asked NightmaticaSRV to undo the last server paste...");
             return;
         }
         if (JobManager.busy(PasteJob.class)) {
@@ -282,6 +288,93 @@ public final class Actions {
         if (placement == null) { Nightmatica.bad("Load and place a schematic first."); return; }
         for (Job j : JobManager.active()) if (j instanceof dev.nightmatica.paste.VerifyJob) { Nightmatica.bad("A verify is already running."); return; }
         JobManager.start(new dev.nightmatica.paste.VerifyJob(placement, NmConfig.get().writesAir()));
+    }
+
+    /** True once a block of the loaded schematic was swapped and the file on disk no longer matches. */
+    public static boolean edited;
+
+    /** Swaps one kind of block for another in the loaded schematic (the file stays as it is). Stairs keep facing the same way. */
+    public static boolean swap(net.minecraft.world.level.block.Block from, net.minecraft.world.level.block.Block to) {
+        Placement p = placement;
+        if (p == null) { Nightmatica.bad("Load a schematic first."); return false; }
+        if (from == to) return false;
+        if (JobManager.busy(PasteJob.class)) { Nightmatica.bad("Wait for the running paste to finish first."); return false; }
+        Clip old = p.clip;
+        var pal = new dev.nightmatica.schematic.BlockPalette();
+        int n = old.palette.size();
+        int[] remap = new int[n];
+        boolean[] changed = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            var s = old.palette.get(i);
+            changed[i] = s.getBlock() == from;
+            remap[i] = pal.idOf(changed[i] ? to.withPropertiesOf(s) : s);
+        }
+        // a new clip, so that anything still reading the old one is not disturbed
+        Clip c = new Clip(old.sizeX, old.sizeY, old.sizeZ, old.offX, old.offY, old.offZ, pal);
+        for (int i = 0; i < c.sections.length; i++) if (old.sections[i] != null) c.sections[i] = old.sections[i].remap(remap);
+        for (var e : old.blockEntities.long2ObjectEntrySet()) {
+            long k = e.getLongKey();
+            int id = old.get(Clip.keyX(k), Clip.keyY(k), Clip.keyZ(k));
+            if (id >= n || !changed[id]) c.blockEntities.put(k, e.getValue());
+        }
+        c.entities.addAll(old.entities);
+        c.meta = old.meta.copy();
+        c.meta.preview = null;
+        c.meta.nonAir = -1;
+        Placement q = new Placement(c, p.file, p.origin);
+        q.rotation = p.rotation;
+        q.mirror = p.mirror;
+        placement = q;
+        edited = true;
+        dev.nightmatica.paste.VerifyJob.last = null;
+        Nightmatica.good("Swapped " + from.getName().getString() + " for " + to.getName().getString() + ".");
+        return true;
+    }
+
+    /** Writes the loaded schematic, swaps included, next to the original under a new name. */
+    public static void saveCopy() { saveCopy(null); }
+
+    private static void saveCopy(Runnable then) {
+        Placement p = placement;
+        if (p == null) { Nightmatica.bad("Load a schematic first."); return; }
+        Clip c = p.clip;
+        Formats.Format f = p.file == null || Formats.of(p.file) == null ? Formats.Format.NIGHTMATIC : Formats.of(p.file);
+        String base = p.file == null ? p.name : p.file.getFileName().toString().substring(0, p.file.getFileName().toString().length() - f.ext.length());
+        Path out = Nightmatica.schematicsDir().resolve(base + "-edited" + f.ext);
+        for (int i = 2; Files.exists(out); i++) out = Nightmatica.schematicsDir().resolve(base + "-edited" + i + f.ext);
+        Path target = out;
+        JobManager.start(new TaskJob<Path>("Save copy " + target.getFileName(), job -> {
+            NmConfig cfg = NmConfig.get();
+            dev.nightmatica.schematic.Preview.compute(c, 128);
+            c.meta.nonAir = c.countNonAir();
+            Formats.write(c, target, f, job, Nightmatica.pool(), cfg.compressionLevel(f == Formats.Format.NIGHTMATIC), cfg.threads());
+            Library.remember(target, c);
+            job.setResult(Fmt.bytes(Files.size(target)));
+            return target;
+        }, x -> {
+            Library.invalidate();
+            Nightmatica.good("Saved " + x.getFileName() + ".");
+            Placement now = placement;
+            if (now == null || now.clip != c) return;
+            Placement q = new Placement(c, x, now.origin);
+            q.rotation = now.rotation;
+            q.mirror = now.mirror;
+            placement = q;
+            edited = false;
+            if (then != null) then.run();
+        }));
+    }
+
+    /** How many of a block the player carries. */
+    public static int carried(net.minecraft.world.level.block.Block b) {
+        var pl = Minecraft.getInstance().player;
+        if (pl == null) return 0;
+        var item = b.asItem();
+        if (item == net.minecraft.world.item.Items.AIR) return 0;
+        int n = 0;
+        var inv = pl.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).getItem() == item) n += inv.getItem(i).getCount();
+        return n;
     }
 
     /** Block counts of the loaded schematic, most common first. */

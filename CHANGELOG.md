@@ -2,6 +2,19 @@
 
 ## Mod
 
+### Nightmatica V8
+
+*2026-12-23*
+
+- New menu: liquid glass, bold small caps, drawn icons and an icon dock.
+- Ghost blocks show what is still missing from the loaded schematic, optionally one layer at a time.
+- Swap one block for another in a loaded schematic and save the result as a copy.
+- Saved areas: name a selection and pick it again later.
+- Quick search (Ctrl+K) for pages, actions, schematics and areas.
+- The material list shows how many of each block you carry.
+- Fixed: boxes disappeared on 1.21.11 and newer while ticks were frozen, and piled up in memory.
+- Fixed: on 1.21 to 1.21.10 the box faces hid water behind them.
+
 ### Nightmatica V7
 
 *2026-12-21*

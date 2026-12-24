@@ -1,7 +1,10 @@
 package dev.nightmatica.compat;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -9,6 +12,8 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
+
+import java.util.function.Consumer;
 
 /** The few Minecraft calls whose names differ between 1.21.1 and 26.3. */
 public final class MC {
@@ -183,4 +188,43 @@ public final class MC {
         return "";
         //#endif
     }
+
+    public static RenderTarget target() {
+        Minecraft mc = Minecraft.getInstance();
+        //#if MC >= 260200
+        return mc.gameRenderer.mainRenderTarget();
+        //#else
+        return mc.getMainRenderTarget();
+        //#endif
+    }
+
+    /** Hands over the current frame as 0xRRGGBB pixels; may arrive a few frames later, always on the render thread. */
+    public static void capture(CaptureSink sink) {
+        try {
+            Consumer<NativeImage> c = img -> {
+                try (img) {
+                    int w = img.getWidth(), h = img.getHeight();
+                    int[] px = new int[w * h];
+                    //#if MC >= 12104
+                    int[] a = img.getPixels();
+                    for (int i = 0; i < px.length; i++) px[i] = a[i] & 0xFFFFFF;
+                    //#elseif MC >= 12102
+                    for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++) px[i++] = img.getPixel(x, y) & 0xFFFFFF;
+                    //#else
+                    for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++) { int p = img.getPixelRGBA(x, y); px[i++] = (p & 255) << 16 | p & 0xFF00 | p >> 16 & 255; }
+                    //#endif
+                    sink.accept(px, w, h);
+                }
+            };
+            //#if MC >= 12105
+            Screenshot.takeScreenshot(target(), c);
+            //#else
+            c.accept(Screenshot.takeScreenshot(target()));
+            //#endif
+        } catch (Throwable t) {
+            dev.nightmatica.Nightmatica.LOG.warn("Could not photograph the world for the menu background", t);
+        }
+    }
+
+    public interface CaptureSink { void accept(int[] rgb, int w, int h); }
 }

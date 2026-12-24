@@ -19,6 +19,12 @@ public final class NmConfig {
     public int selectionColor = 0xFFB48CFF;
     public int placementColor = 0xFF6FD3FF;
 
+    // Ghost blocks of the loaded schematic
+    public boolean ghost = true;
+    public int ghostRange = 16;
+    public int layerMode = 0; // 0 everything, 1 one layer, 2 up to that layer
+    public boolean ghostWrong = true;
+
     // Saving
     public boolean saveNightmatic = true;
     public boolean saveSchem = true;
@@ -60,7 +66,10 @@ public final class NmConfig {
     public boolean animations = true;
     public float animationSpeed = 1.0f;
     public boolean uiSounds = true;
-    public boolean menuBlur = true;
+    /** How strongly the glass bends what is behind it, how dark the world behind the menu gets, and 0 low / 1 medium / 2 high detail. */
+    public float glassBend = 1.0f;
+    public float glassDim = 0.28f;
+    public int glassDetail = 2;
     public boolean rememberPage = true;
     public int lastPage = 0;
     public boolean gridView = true;
@@ -129,6 +138,10 @@ public final class NmConfig {
         instance.commandsPerTick = Math.max(1, Math.min(200, instance.commandsPerTick));
         instance.tickBudgetMs = Math.max(1, Math.min(40, instance.tickBudgetMs));
         instance.particleCount = Math.max(0, Math.min(250, instance.particleCount));
+        instance.glassBend = Math.max(0f, Math.min(2f, instance.glassBend));
+        instance.glassDim = Math.max(0f, Math.min(0.8f, instance.glassDim));
+        instance.glassDetail = Math.max(0, Math.min(2, instance.glassDetail));
+        instance.ghostRange = Math.max(4, Math.min(32, instance.ghostRange));
         instance.musicVolume = Math.max(0f, Math.min(1f, instance.musicVolume));
         if (instance.favorites == null) instance.favorites = new java.util.ArrayList<>();
         if (instance.wandItem == null || instance.wandItem.isBlank()) instance.wandItem = "minecraft:stick";

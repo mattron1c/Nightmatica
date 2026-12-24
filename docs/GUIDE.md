@@ -16,9 +16,9 @@ Everything the mod can do, in detail. New here? Start with the [README](../READM
 
 ## The menu
 
-Press **N**. The menu has a sidebar with two sections, **Schematics** (Home, Selection, Save, Library, Placement, Jobs, Tools) and **Personalization** (Appearance, Audio, Settings). Both sections can be collapsed.
+Press **N**. The dock of icons on the left holds the pages; hover over an icon for its name. The first group is Home, Selection, Save, Library, Placement, Jobs and Tools, the second Appearance, Audio and Settings. **Ctrl+K** or the magnifier searches pages, actions, schematics and saved areas.
 
-- **Top bar:** ← → page history, the page title, a search box on the Library page and ✕ to close.
+- **Header:** the page title, a search box on the Library page, quick search, music and ✕ to close.
 - **Library:**
   - Schematics show as cards, with a preview or format icon and a footer showing the name and size. You can switch to a list view.
   - Filter chips: All, ★ Favorites, Nightmatic, Schem, Litematic.
@@ -29,28 +29,35 @@ Press **N**. The menu has a sidebar with two sections, **Schematics** (Home, Sel
 - **Tools:**
   - **Clear area:** fills the selection with air. It can be undone.
   - **Verify placement:** outlines every block that differs from the schematic: red is missing, orange is wrong, blue is extra.
-  - **Material list:** counts the blocks and can copy the list to your clipboard.
+  - **Material list:** counts the blocks, shows how many you carry, and can copy the list to your clipboard. Click a block to swap it for another one. The file does not change until you click **Save a copy**, which writes a new file.
   - **Batch convert:** converts a whole folder.
   - Folder shortcuts.
-- **Appearance:** six accent colours, animations on/off and speed, ambient particles on/off and count (10–250), background blur, click sounds, and world overlay options.
-- **Audio:** two original ambient tracks, *Moonlit* and *Drift*, generated for this mod. They fade in while the menu is open and fade out when it closes. You can set the volume, pick a track (or alternate between them) and pause or play. The ♫ button in the sidebar footer toggles the music.
+- **Appearance:** eight accent colours, glass settings (light bending, how dark the world gets, detail), animations on/off and speed, ambient particles on/off and count (10–250), click sounds, and world overlay options.
+- **Audio:** two original ambient tracks, *Moonlit* and *Drift*, generated for this mod. They fade in while the menu is open and fade out when it closes. You can set the volume, pick a track (or alternate between them) and pause or play. The music button in the header pauses it or skips to the next track.
 - Messages show as toasts inside the menu, because chat is hidden while a screen is open.
 - A soft chime plays when a long job finishes. You can turn it off in Settings.
 - **Shortcuts:**
+  - **Ctrl+K**: quick search
   - **Ctrl+F**: Library search
   - **Tab / Shift+Tab**: next or previous page
   - **Backspace**: go back
   - **Esc**: closes dialogs first, then the menu
 
+## Ghost blocks, layers and saved areas
+
+- **Ghost blocks** (Placement): blocks of the loaded schematic that are still missing show see-through within 4 to 32 blocks of you. A block of the wrong kind turns red. The facing of a block is not checked.
+- **Layers:** show everything, one layer, or everything up to a layer. Bind *layer up* and *layer down* in Controls to build floor by floor.
+- **Saved areas** (Selection): name the current selection and pick it again later. They are kept per world or server in `.minecraft/nightmatica/areas.json`.
+
 ## Litematica tab, 3D preview and effects
 
-- **Litematica tab:** appears in the sidebar once Litematica has been installed, and stays after you remove Litematica.
+- **Litematica tab:** appears in the dock once Litematica has been installed, and stays after you remove Litematica.
   - Nightmatica copies Litematica's schematics into `.minecraft/nightmatica/.litematica/` in the background, so they survive removing Litematica or its folder. Copies that are the only ones left are marked **KEPT**.
   - The tab has one-click **All → .schem** and **All → .nightmatic** buttons, plus per-card convert.
   - Copying can be turned off, or run on demand, in Settings.
 - **3D preview:** selecting a schematic shows a spinning 3D voxel model in the side panel. Drag to rotate, scroll to zoom, and press ⤢ (or right-click → View in 3D) for a large viewer.
   - Files over 48 MB get a "Build 3D preview" button instead of building automatically.
-- **More effects:** twinkling starfield, constellation lines, cursor trail, click sparkles with ripples, card shimmer, button ripples, a page-title underline, sidebar cascade and icon bounce, and floating tile icons. Each effect can be switched off in Appearance.
+- **More effects:** twinkling starfield, constellation lines, cursor trail, click sparkles with ripples, card shimmer, button ripples, and icon bounce. Each effect can be switched off in Appearance.
 
 ## Why it handles huge areas
 
@@ -117,7 +124,7 @@ Paste modes (**Auto** picks one for you):
 
 | Mode | When | How |
 |---|---|---|
-| Server | The server runs NightmaticaSRV and you may use it | Uploads the schematic and the server pastes it through FAWE. Called FAWE-Night in the menus. |
+| Server | The server runs NightmaticaSRV and you may use it | Uploads the schematic and the server pastes it through FAWE. |
 | Direct | Singleplayer | Writes blocks straight into the world on the server thread. Very fast. |
 | Commands | Server with **OP** | Compresses blocks into `/fill … strict` boxes and sends them at *Commands / tick* (default 15, i.e. 300 per second). Uses `/setblock` with NBT for chests and similar blocks, and `/summon` for entities. |
 | Cmd + WorldEdit | Server with **OP** and WorldEdit/FAWE detected | Same as Commands, but very large uniform boxes go through `//pos1 //pos2 //set`, which avoids vanilla's 32,768-block `/fill` limit. |
@@ -149,6 +156,9 @@ Notes for servers:
 | `/nm mirror` | Mirror the placement |
 | `/nm paste [direct\|commands\|worldedit]` | Paste |
 | `/nm undo` | Undo the last paste |
+| `/nm ghost` | Ghost blocks on or off |
+| `/nm layer <number>\|all\|up\|down` | Which layer the ghost blocks show |
+| `/nm area save\|load\|delete <name>` | Saved areas |
 | `/nm cancel` | Cancel running jobs |
 | `/nm jobs` | List jobs |
 | `/nm list` | List files |
@@ -172,6 +182,8 @@ To change keybinds, go to Options → Controls → **Nightmatica**.
 | (unbound by default) | Undo |
 | (unbound by default) | Move placement to me |
 | (unbound by default) | Toggle boxes |
+| (unbound by default) | Toggle ghost blocks |
+| (unbound by default) | Ghost blocks: layer up / layer down |
 
 ## Settings worth knowing
 

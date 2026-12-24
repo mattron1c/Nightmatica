@@ -8,5 +8,8 @@
   "key.nightmatica.paste": "Paste placement",
   "key.nightmatica.undo": "Undo last paste",
   "key.nightmatica.place_here": "Move placement to me",
-  "key.nightmatica.toggle_render": "Toggle boxes"
+  "key.nightmatica.toggle_render": "Toggle boxes",
+  "key.nightmatica.ghost": "Toggle ghost blocks",
+  "key.nightmatica.layer_up": "Ghost blocks: layer up",
+  "key.nightmatica.layer_down": "Ghost blocks: layer down"
 }

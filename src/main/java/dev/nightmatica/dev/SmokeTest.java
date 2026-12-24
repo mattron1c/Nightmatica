@@ -300,7 +300,7 @@ public final class SmokeTest {
                     cmd(level, "execute as @p at @s run tp @s ~ 110 ~ -45 38"); cmd(level, "clear @a"); cmd(level, "give @p stick"); });
                 mc.player.getAbilities().flying = true;
                 mc.player.onUpdateAbilities();
-                wait = 160;
+                wait = 80;
             }
             case 4 -> {
                 BlockPos p = mc.player.blockPosition();
@@ -309,19 +309,83 @@ public final class SmokeTest {
                 dev.nightmatica.selection.Selection.set2(new BlockPos(c.getX() + 16, 86, c.getZ() + 16), false);
                 wait = 60;
             }
-            case 5 -> { shot(mc); wait = 10; }
-            case 6 -> { screen = new NightScreen(null); MC.setScreen(screen); wait = 120; }
-            case 7 -> { shot(mc); page("LIBRARY"); wait = 160; }
-            case 8 -> { shot(mc); sel.set(screen, pick); wait = 200; }
-            case 9 -> { shot(mc); sel.set(screen, null); page("SAVE"); wait = 60; }
-            case 10 -> { shot(mc); page("SELECTION"); wait = 60; }
-            case 11 -> { shot(mc); page("TOOLS"); wait = 60; }
-            case 12 -> { shot(mc); page("APPEARANCE"); wait = 60; }
-            case 13 -> { shot(mc); page("LIBRARY"); Method m = null; for (Method x : NightScreen.class.getDeclaredMethods()) if (x.getName().equals("openViewer")) m = x; m.setAccessible(true); m.invoke(screen, pick); wait = 200; }
-            case 14 -> { shot(mc); wait = 20; }
-            case 15 -> { say("FINISHED"); mc.stop(); }
+            case 5 -> {
+                shot(mc);
+                wait = 10;
+                if (System.getenv("NM_WORLD") != null) {
+                    dev.nightmatica.Actions.load(pick.path(), false);
+                    step = 21;
+                    NmConfig.get().layerMode = 0;
+                    wait = 40;
+                }
+            }
+            case 6 -> { screen = new NightScreen(null); MC.setScreen(screen); wait = 50; }
+            case 7 -> { shot(mc); page("LIBRARY"); wait = 60; }
+            case 8 -> { hover(0.45, 0.45); wait = 15; }
+            case 9 -> { shot(mc); hx = -1; sel.set(screen, pick); wait = 110; }
+            case 10 -> { shot(mc); sel.set(screen, null); page("SAVE"); wait = 25; }
+            case 11 -> { shot(mc); dev.nightmatica.selection.Areas.save("Smoke area"); page("SELECTION"); wait = 25; }
+            case 12 -> { shot(mc); if (pick != null) dev.nightmatica.Actions.load(pick.path(), false); wait = 30; }
+            case 13 -> {
+                var pl = dev.nightmatica.Actions.placement;
+                if (pl == null) throw new IllegalStateException("nothing loaded");
+                Clip c = pl.clip;
+                long[] h = c.histogram();
+                int top = -1;
+                for (int i = 0; i < h.length; i++) if (!c.palette.get(i).isAir() && (top < 0 || h[i] > h[top])) top = i;
+                var from = c.palette.get(top).getBlock();
+                long want = 0, got = 0, other = 0;
+                for (int i = 0; i < h.length; i++) if (c.palette.get(i).getBlock() == from) want += h[i];
+                dev.nightmatica.Actions.swap(from, net.minecraft.world.level.block.Blocks.DIAMOND_BLOCK);
+                Clip d = dev.nightmatica.Actions.placement.clip;
+                for (int y = 0; y < c.sizeY; y++) for (int z = 0; z < c.sizeZ; z++) for (int x = 0; x < c.sizeX; x++) {
+                    BlockState p = c.state(x, y, z), q = d.state(x, y, z);
+                    if (p.getBlock() == from) { if (q.is(net.minecraft.world.level.block.Blocks.DIAMOND_BLOCK)) got++; } else if (p != q) other++;
+                }
+                say("swap " + from + ": " + got + " of " + want + " swapped, " + other + " others changed");
+                dev.nightmatica.Actions.saveCopy();
+                invoke("loadMaterials"); page("TOOLS"); wait = 40;
+            }
+            case 14 -> {
+                shot(mc);
+                Path saved = dev.nightmatica.Actions.placement.file;
+                Clip back = Formats.read(saved, dev.nightmatica.io.Progress.NONE, dev.nightmatica.Nightmatica.pool(), 4);
+                compare("saved copy " + saved.getFileName(), back, dev.nightmatica.Actions.placement.clip);
+                Files.delete(saved);
+                Field f = NightScreen.class.getDeclaredField("scrollTarget"); f.setAccessible(true); f.setFloat(screen, 200); wait = 25;
+            }
+            case 15 -> { shot(mc); page("PLACEMENT"); wait = 25; }
+            case 16 -> { shot(mc); page("APPEARANCE"); wait = 25; }
+            case 17 -> { shot(mc); page("SETTINGS"); wait = 10; invoke("openQuick"); wait = 25; }
+            case 18 -> {
+                shot(mc);
+                Field f = NightScreen.class.getDeclaredField("modal"); f.setAccessible(true); f.set(screen, null);
+                page("LIBRARY"); invoke("openViewer", pick); wait = 80;
+            }
+            case 19 -> { shot(mc); f("viewer").set(screen, null); invoke("confirmDelete", pick); wait = 25; }
+            case 20 -> { shot(mc); f("modal").set(screen, null); invoke("openCardMenu", pick); hover(0.5, 0.6); wait = 25; }
+            case 21 -> {
+                shot(mc);
+                if (screen != null) say(String.format("glass %.2f ms per picture, %d fps", NightScreen.glassMs, mc.getFps()));
+                hx = -1;
+                mc.player.setYRot(-45); mc.player.setXRot(30);
+                var pl = dev.nightmatica.Actions.placement;
+                BlockPos p = mc.player.blockPosition();
+                pl.origin = p.offset(3, -8, 3);
+                MC.setScreen(null); wait = 40;
+            }
+            case 22 -> { shot(mc); world(mc); say("ghost: " + dev.nightmatica.render.Ghost.status() + ", " + mc.getFps() + " fps"); dev.nightmatica.render.Ghost.moveLayer(1); wait = 30; }
+            case 23 -> { shot(mc); say("ghost: " + dev.nightmatica.render.Ghost.status()); NmConfig.get().layerMode = 0; wait = 10; }
+            case 24 -> { say("FINISHED"); mc.stop(); }
             default -> {}
         }
+    }
+
+    private static Field f(String n) throws Exception { Field f = NightScreen.class.getDeclaredField(n); f.setAccessible(true); return f; }
+
+    private static void invoke(String name, Object... args) throws Exception {
+        for (Method m : NightScreen.class.getDeclaredMethods()) if (m.getName().equals(name) && m.getParameterCount() == args.length) { m.setAccessible(true); m.invoke(screen, args); return; }
+        throw new NoSuchMethodException(name);
     }
 
     private static void save(String name, BlockPos a, BlockPos b, Consumer<Clip> then) {
@@ -410,6 +474,10 @@ public final class SmokeTest {
             f.setAccessible(true);
             f.setDouble(mc.mouseHandler, n.equals("xpos") ? hx / 1000.0 * mc.getWindow().getScreenWidth() : hy / 1000.0 * mc.getWindow().getScreenHeight());
         }
+    }
+
+    private static void world(Minecraft mc) {
+        say("player " + mc.player.position() + " yaw " + mc.player.getYRot() + " pitch " + mc.player.getXRot() + ", placement " + dev.nightmatica.Actions.placement.min() + " .. " + dev.nightmatica.Actions.placement.max());
     }
 
     private static void shot(Minecraft mc) throws Exception {

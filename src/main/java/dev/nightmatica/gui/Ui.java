@@ -8,7 +8,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.resources.Identifier;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -24,6 +26,141 @@ public final class Ui {
     static int a(int c) {
         if (alpha >= 0.999f) return c;
         return Theme.alpha(c, alpha);
+    }
+
+    // ------------------------------------------------------------------ glass
+
+    /** The menu's glass while the menu is being drawn; null over the running game. */
+    static Glass glass;
+    static Tex.Live glassTex;
+    private static int screenW = 1;
+
+    /** One pane of glass. Does nothing in the second pass, when the finished glass is on screen already. */
+    static Glass.Pane pane(float x, float y, float w, float h, float r) {
+        if (glass == null || !Gfx.silent || w <= 0 || h <= 0) return new Glass.Pane();
+        float s = Gfx.screenScale();
+        return glass.pane(Gfx.screenX(x), Gfx.screenY(y), w * s, h * s, r * s).veil(Theme.VEIL).alpha(alpha);
+    }
+
+    /** A window floating above the page: glass, with whatever text was under it wiped away. */
+    static void sheet(Gfx g, int x, int y, int w, int h, int r) {
+        pane(x, y, w, h, r).tint(Theme.SHEET).veil(0).shadow(1).edge(0x30FFFFFF);
+        cover(g, x, y, w, h, r);
+    }
+
+    /** Lays the finished glass over whatever was drawn there, cut to the rounded shape. */
+    static void cover(Gfx g, float x, float y, float w, float h, float r) {
+        if (Gfx.silent || glass == null || glassTex == null || alpha < 0.02f) return;
+        float s = Gfx.screenScale(), k = glassTex.w / (float) screenW;
+        float sx = Gfx.screenX(x) * k, sy = Gfx.screenY(y) * k, sw = w * s * k, sh = h * s * k, sr = Math.min(r * s * k, Math.min(sw, sh) / 2);
+        int y0 = Math.max(0, Math.round(sy)), y1 = Math.min(glassTex.h, Math.round(sy + sh)), c = a(0xFFFFFFFF);
+        g.push();
+        g.translate((0 - Gfx.screenX(0)) / s, (0 - Gfx.screenY(0)) / s);
+        g.scale(1 / (s * k), 1 / (s * k));
+        for (int row = y0; row < y1; ) {
+            float near = Math.min(row + .5f - sy, sy + sh - row - .5f), in = 0;
+            int n = 1;
+            if (near < sr) { float d = sr - Math.max(0, near); in = sr - (float) Math.sqrt(Math.max(0, sr * sr - d * d)); }
+            else n = Math.max(1, Math.min(y1 - row, (int) (sy + sh - sr) - row));
+            int x0 = Math.max(0, Math.round(sx + in)), x1 = Math.min(glassTex.w, Math.round(sx + sw - in));
+            if (x1 > x0) g.blit(glassTex.id, x0, row, x0, row, x1 - x0, n, x1 - x0, n, glassTex.w, glassTex.h, c);
+            row += n;
+        }
+        g.pop();
+    }
+
+    // ------------------------------------------------------------------ typeface
+
+    private static final String CAPS = "\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\u01eb\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21x\u028f\u1d22";
+    private static final Map<String, String> CAPPED = new HashMap<>();
+    /** Size of normal menu text. Always a whole number of screen pixels per font pixel, so letters stay crisp. */
+    static float size = 0.75f;
+    private static float gui = 3;
+
+    /** Call before drawing: picks the text size that fits the current GUI scale. */
+    public static void frame() {
+        var win = Minecraft.getInstance().getWindow();
+        float g = Math.max(1, (float) win.getGuiScale());
+        screenW = Math.max(1, win.getGuiScaledWidth());
+        float want = g <= 1.5f ? 1 : Math.max(1, Math.round(0.74f * g)) / g;
+        if (want != size || g != gui) { size = want; gui = g; CLIPPED.clear(); }
+    }
+
+    /** Bold small capitals, the menu's typeface. */
+    public static String caps(String s) {
+        if (CAPPED.size() > 6000) CAPPED.clear();
+        return CAPPED.computeIfAbsent(s, t -> {
+            StringBuilder b = new StringBuilder("\u00a7l");
+            for (int i = 0; i < t.length(); i++) {
+                char c = Character.toLowerCase(t.charAt(i));
+                if (c == '\u2026') b.append("...");
+                else b.append(c >= 'a' && c <= 'z' ? CAPS.charAt(c - 'a') : c == '\u00a7' ? '?' : t.charAt(i));
+            }
+            return b.toString();
+        });
+    }
+
+    /** Characters that are drawn as line icons, in the order of the icon sheet (tools/MakeIcons.java). */
+    private static final String GLYPHS = "\u2302\u2b1a\u2b07\u25a6\u2630\u25c8\u2725\u26a1\u2692\u25d0\u266b\u2699\u21c4\u263e\u2605\u2606"
+            + "\u2315\u27f2\u27f3\u21b6\u21ea\u2715\u2714\u2922\u232b\u25a4\u25a0\u25a3\u203a\u26a0\u2338\u25b6\u275a\u23ed\u25c9\u2691\u2192\u2190\u271a\u270e\u2726\u2913\u25f7\u2316\u2212\u29c9\u25cc\u2328";
+    private static final int ICON_W = 11;
+    private static Identifier sheet;
+
+    private static int glyph(char c) {
+        if (c < 0x2000) return -1;
+        return c == '\u2716' ? GLYPHS.indexOf('\u2715') : c == '\u266a' ? GLYPHS.indexOf('\u266b') : c == '\u21e2' ? GLYPHS.indexOf('\u2192') : GLYPHS.indexOf(c);
+    }
+
+    /** One icon, centred. */
+    public static void icon(Gfx g, char c, float cx, float cy, float s, int color, float turn) {
+        color = a(color);
+        int i = glyph(c);
+        if (Gfx.silent || i < 0 || (color >>> 24) < 5) return;
+        if (sheet == null) {
+            sheet = MC.id("ui/icons");
+            try (var in = Ui.class.getResourceAsStream("/assets/nightmatica/textures/gui/icons.png")) { Tex.register(sheet, "nightmatica icons", NativeImage.read(in), true); }
+            catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
+        g.push();
+        g.translate(cx, cy);
+        if (turn != 0) g.rotate(turn);
+        g.scale(s / 32f, s / 32f);
+        g.blit(sheet, -16, -16, i % 8 * 64, i / 8 * 64, 32, 32, 64, 64, 512, 384, color);
+        g.pop();
+    }
+
+    /** Width of a text drawn with {@link #text}. */
+    public static int w(String s) {
+        Font f = Minecraft.getInstance().font;
+        float w = 0;
+        int from = 0;
+        for (int i = 0; i < s.length(); i++) if (glyph(s.charAt(i)) >= 0) {
+            if (i > from) w += f.width(caps(s.substring(from, i)));
+            w += ICON_W;
+            from = i + 1;
+        }
+        if (from < s.length()) w += f.width(caps(from == 0 ? s : s.substring(from)));
+        return (int) Math.ceil(w * size);
+    }
+
+    /** Splits a text into lines no wider than {@code maxW}; the last line gets dots when there is more. */
+    public static List<String> wrap(String s, int maxW, int maxLines) {
+        List<String> out = new ArrayList<>();
+        String line = "";
+        String[] words = s.trim().split("\\s+");
+        for (int i = 0; i < words.length; i++) {
+            String next = line.isEmpty() ? words[i] : line + " " + words[i];
+            if (!line.isEmpty() && w(next) > maxW) {
+                if (out.size() == maxLines - 1) {
+                    out.add(clip(null, line + " " + String.join(" ", java.util.Arrays.copyOfRange(words, i, words.length)), maxW));
+                    return out;
+                }
+                out.add(clip(null, line, maxW));
+                line = words[i];
+            } else line = next;
+        }
+        if (!line.isEmpty()) out.add(clip(null, line, maxW));
+        return out;
     }
 
     // ------------------------------------------------------------------ textures
@@ -124,6 +261,10 @@ public final class Ui {
     /** Rounded rectangle whose colour runs left (c1) to right (c2). */
     public static void roundGradient(Gfx g, int x, int y, int w, int h, int r, int c1, int c2) {
         if (w <= 0 || h <= 0) return;
+        if (glass != null && h > 6) { // coloured glass
+            pane(x, y, w, h, r).tint(Theme.alpha(Theme.lerp(c1, c2, 0.4f), 0.72f)).shadow(0.5f);
+            return;
+        }
         r = Math.min(r, Math.min(w, h) / 2);
         if (r <= 0) { hGradient(g, x, y, w, h, c1, c2); return; }
         int s = scale();
@@ -190,6 +331,7 @@ public final class Ui {
 
     /** Soft shadow / glow around a rectangle (nine-slice of the glow texture). */
     public static void shadow(Gfx g, int x, int y, int w, int h, int spread, int c) {
+        if (glass != null) return; // glass casts its own
         c = a(c);
         if (spread <= 0 || (c >>> 24) == 0) return;
         Identifier id = glow();
@@ -212,29 +354,45 @@ public final class Ui {
 
     // ------------------------------------------------------------------ composites
 
-    /** Glass panel with a soft drop shadow. {@code a} fades it. */
+    /** Card over the running game. {@code fade} fades it. */
     public static void panel(Gfx g, int x, int y, int w, int h, float fade) {
         float old = alpha;
         alpha *= fade;
         shadow(g, x, y + 2, w, h, 8, 0x55000000);
-        round(g, x, y, w, h, 7, Theme.PANEL);
-        roundOutline(g, x, y, w, h, 7, Theme.PANEL_EDGE);
+        flat(g, x, y, w, h, Math.min(10, h / 2), Theme.HUD, Theme.HUD_EDGE);
         alpha = old;
     }
 
+    private static void flat(Gfx g, int x, int y, int w, int h, int r, int fill, int edge) {
+        round(g, x, y, w, h, r, fill);
+        roundOutline(g, x, y, w, h, r, edge);
+        int half = (w - 2 * r) / 2; // light catching the top edge
+        hGradient(g, x + r, y, half, 1, 0x00FFFFFF, 0x66FFFFFF);
+        hGradient(g, x + r + half, y, half, 1, 0x66FFFFFF, 0x00FFFFFF);
+    }
+
     public static void card(Gfx g, int x, int y, int w, int h, int fill, int edge) {
-        card(g, x, y, w, h, 6, fill, edge);
+        card(g, x, y, w, h, 10, fill, edge);
     }
 
     public static void card(Gfx g, int x, int y, int w, int h, int r, int fill, int edge) {
-        round(g, x, y, w, h, r, fill);
-        roundOutline(g, x, y, w, h, r, edge);
-        // light catching the top edge
-        if (h >= 30) {
-            int half = (w - 2 * r) / 2, hi = Theme.alpha(0x22FFFFFF, (fill >>> 24) / 255f);
-            hGradient(g, x + r, y + 1, half, 1, 0x00FFFFFF, hi);
-            hGradient(g, x + r + half, y + 1, half, 1, hi, 0x00FFFFFF);
-        }
+        if (glass != null) pane(x, y, w, h, r).tint(fill).edge(edge).shadow(0.35f);
+        else flat(g, x, y, w, h, r, Theme.HUD, Theme.HUD_EDGE);
+    }
+
+    /** Every button of the menu. {@code hv}, {@code press} and {@code sel} are 0..1. */
+    static void button(Gfx g, int x, int y, int w, int h, String label, Widgets.Style st, float hv, float press, float sel) {
+        float in = press * 1.3f - hv * 0.7f;
+        int tint = switch (st) {
+            case PRIMARY -> Theme.alpha(Theme.lerp(Theme.ACCENT, Theme.ACCENT2, 0.15f + 0.35f * hv), 0.8f);
+            case DANGER -> Theme.lerp(0x40FF4A66, 0xB0F0405C, hv);
+            case CHIP -> Theme.lerp(Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.alpha(Theme.ACCENT, 0.8f), sel);
+            case ICON, FLAT -> Theme.lerp(0x08FFFFFF, Theme.CARD_HI, Math.max(hv, sel));
+            default -> Theme.lerp(0x1CFFFFFF, 0x40FFFFFF, hv);
+        };
+        pane(x + in, y + in, w - in * 2, h - in * 2, h / 2f).tint(tint).glow(hv * 0.16f + press * 0.25f).shadow(0.3f + hv * 0.4f);
+        int color = st == Widgets.Style.CHIP || st == Widgets.Style.ICON || st == Widgets.Style.FLAT ? Theme.lerp(Theme.MUTED, Theme.TEXT, Math.max(hv, sel)) : Theme.TEXT;
+        textFit(g, label, x + w / 2f, y + h / 2f, w - Math.min(12, h / 2), color);
     }
 
     /** Horizontal two-colour gradient. */
@@ -291,24 +449,61 @@ public final class Ui {
     /** Rounded progress bar. */
     public static void bar(Gfx g, int x, int y, int w, int h, float frac, int color) {
         int r = h / 2;
-        round(g, x, y, w, h, r, Theme.alpha(0xFF2A3142, ((color >>> 24) & 255) / 255f));
+        round(g, x, y, w, h, r, Theme.alpha(Theme.TRACK, ((color >>> 24) & 255) / 255f));
         int fw = Math.round(w * Math.max(0, Math.min(1, frac)));
         if (fw >= h) roundGradient(g, x, y, fw, h, r, color, (Theme.lerp(color, Theme.ACCENT2, 0.55f) & 0x00FFFFFF) | (color & 0xFF000000));
         else if (fw > 0) round(g, x, y, Math.max(fw, h), h, r, Theme.alpha(color, fw / (float) h));
     }
 
-    public static void text(Gfx g, Font f, String s, int x, int y, int c, boolean shadow) {
+    /** Text in the menu's typeface; {@code y} is the top of a normal 8 pixel line. */
+    public static void text(Gfx g, Font f, String s, float x, float y, int c, boolean shadow) {
         c = a(c);
-        if ((c >>> 24) < 8) return;
-        g.drawString(f, s, x, y, c, shadow);
+        if (Gfx.silent || (c >>> 24) < 8 || s.isEmpty()) return;
+        g.push();
+        g.translate(x, y + Math.round(4 * (1 - size) * gui) / gui);
+        g.scale(size, size);
+        int at = 0, from = 0;
+        float old = alpha;
+        alpha = 1; // already part of c
+        for (int i = 0; i <= s.length(); i++) {
+            boolean end = i == s.length();
+            if (!end && glyph(s.charAt(i)) < 0) continue;
+            if (i > from) {
+                String t = caps(s.substring(from, i));
+                g.drawString(f, t, at, 0, c, true);
+                at += f.width(t);
+            }
+            if (!end) { icon(g, s.charAt(i), at + ICON_W / 2f - 0.5f, 3.7f, 11, c, 0); at += ICON_W; }
+            from = i + 1;
+        }
+        alpha = old;
+        g.pop();
     }
 
     public static void textCentered(Gfx g, Font f, String s, int cx, int y, int c) {
-        text(g, f, s, cx - f.width(s) / 2, y, c, false);
+        text(g, f, s, cx - w(s) / 2, y, c, false);
     }
 
-    /** Text drawn larger than the font's native size. */
+    /** Centred on a point, a little smaller when it would not fit, cut only as a last resort. */
+    static void textFit(Gfx g, String s, float cx, float cy, int maxW, int c) {
+        if (Gfx.silent) return;
+        Font f = Minecraft.getInstance().font;
+        int w = w(s);
+        float k = 1;
+        if (w > maxW) {
+            k = Math.max(0.72f, maxW / (float) w);
+            if (w * k > maxW + 1) { s = clip(f, s, (int) (maxW / k)); w = w(s); }
+        }
+        g.push();
+        g.translate(cx, cy);
+        g.scale(k, k);
+        text(g, f, s, Math.round(-w / 2f), -4, c, true);
+        g.pop();
+    }
+
+    /** Text drawn larger than normal. */
     public static void textScaled(Gfx g, Font f, String s, int x, int y, float scale, int c, boolean shadow) {
+        scale = Math.max(1, Math.round(scale * size * gui)) / (size * gui); // whole pixels again
         g.push();
         g.translate(x, y);
         g.scale(scale, scale);
@@ -316,31 +511,18 @@ public final class Ui {
         g.pop();
     }
 
-    public static void gradientText(Gfx g, Font f, String s, int x, int y, int c1, int c2, boolean shadow) {
-        int cx = x;
-        int n = s.length();
-        for (int i = 0; i < n; i++) {
-            String ch = String.valueOf(s.charAt(i));
-            text(g, f, ch, cx, y, Theme.lerp(c1, c2, n <= 1 ? 0 : i / (float) (n - 1)), shadow);
-            cx += f.width(ch);
-        }
-    }
+    private static final Map<String, String> CLIPPED = new HashMap<>();
 
+    /** Cuts a text with dots so that it fits. */
     public static String clip(Font f, String s, int maxW) {
-        if (s == null) return "";
-        if (f.width(s) <= maxW) return s;
-        String e = "…";
-        int ew = f.width(e);
-        int n = s.length();
-        while (n > 0 && f.width(s.substring(0, n)) + ew > maxW) n--;
-        return s.substring(0, n) + e;
-    }
-
-    /** Crescent moon logo. */
-    public static void moon(Gfx g, int cx, int cy, int r, int bg) {
-        glow(g, cx, cy, r * 6, Theme.alpha(Theme.ACCENT, 0.35f));
-        circle(g, cx, cy, r, 0xFFF3F1FF);
-        circle(g, cx + r / 2 + 1, cy - r / 3, r - 1, bg);
+        if (s == null || maxW <= 0) return "";
+        if (CLIPPED.size() > 3000) CLIPPED.clear();
+        return CLIPPED.computeIfAbsent(maxW + "|" + s, k -> {
+            if (w(s) <= maxW) return s;
+            int lo = 0, hi = s.length();
+            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (w(s.substring(0, mid) + "...") <= maxW) lo = mid; else hi = mid - 1; }
+            return s.substring(0, lo).stripTrailing() + "...";
+        });
     }
 
     // ------------------------------------------------------------------ easing

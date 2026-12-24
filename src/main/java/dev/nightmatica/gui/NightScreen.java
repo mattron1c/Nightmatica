@@ -3,6 +3,7 @@ package dev.nightmatica.gui;
 import dev.nightmatica.compat.Gfx;
 import dev.nightmatica.compat.NmScreen;
 import dev.nightmatica.compat.MC;
+import dev.nightmatica.compat.Tex;
 import dev.nightmatica.Actions;
 import dev.nightmatica.Library;
 import dev.nightmatica.NmConfig;
@@ -16,6 +17,8 @@ import dev.nightmatica.paste.PasteJob;
 import dev.nightmatica.paste.Placement;
 import dev.nightmatica.paste.UndoStack;
 import dev.nightmatica.paste.VerifyJob;
+import dev.nightmatica.render.Ghost;
+import dev.nightmatica.selection.Areas;
 import dev.nightmatica.selection.Selection;
 import dev.nightmatica.util.Cmd;
 import dev.nightmatica.util.Fmt;
@@ -50,18 +53,18 @@ public final class NightScreen extends NmScreen {
     // ------------------------------------------------------------------ pages
 
     enum Page {
-        HOME("Home", "⌂", 0), SELECTION("Selection", "⬚", 0), SAVE("Save", "⬇", 0), LIBRARY("Library", "☰", 0), LITEMATICA("Litematica", "◈", 0),
-        PLACEMENT("Placement", "✥", 0), JOBS("Jobs", "⚡", 0), TOOLS("Tools", "✦", 0),
-        APPEARANCE("Appearance", "✎", 1), AUDIO("Audio", "♫", 1), SETTINGS("Settings", "⚙", 1);
-        final String label, icon;
+        HOME("Home", "Nightmatica", '⌂', 0), SELECTION("Selection", "The area you are working on", '⬚', 0), SAVE("Save", "Turn the area into a file", '⬇', 0),
+        LIBRARY("Library", "All your schematics", '▦', 0), LITEMATICA("Litematica", "Files from Litematica", '◈', 0),
+        PLACEMENT("Placement", "Position, preview and paste", '✥', 0), JOBS("Jobs", "What is running", '⚡', 0), TOOLS("Tools", "Clear, verify, convert, swap", '⚒', 0),
+        APPEARANCE("Appearance", "Glass, colours and motion", '◐', 1), AUDIO("Audio", "Music and sounds", '♫', 1), SETTINGS("Settings", "Everything else", '⚙', 1);
+        final String label, sub;
+        final char icon;
         final int group;
-        Page(String l, String i, int g) { label = l; icon = i; group = g; }
+        Page(String l, String s, char i, int g) { label = l; sub = s; icon = i; group = g; }
     }
 
-    private static final String[] GROUPS = {"SCHEMATICS", "PERSONALIZATION"};
     private static Page page;
     private static final ArrayDeque<Page> BACK = new ArrayDeque<>(), FORWARD = new ArrayDeque<>();
-    private static final boolean[] groupOpen = {true, true};
 
     // state kept while the game runs
     private static Library.Source source = Library.Source.NIGHTMATICA;
@@ -76,7 +79,8 @@ public final class NightScreen extends NmScreen {
 
     private final Screen parent;
     private final Particles particles;
-    private final long opened = System.currentTimeMillis();
+    private long opened = System.currentTimeMillis();
+    private final long created = opened;
     private long closingAt;
     private long pageAt = System.currentTimeMillis();
     private boolean animateWidgets = true;
@@ -85,9 +89,10 @@ public final class NightScreen extends NmScreen {
     private int ticks;
 
     // layout
-    private static final int SB = 132;
+    private static final int DOCK = 36;
+    private int dockX;
     private int px, py, pw, ph, cx, cy, cw, ch;
-    private int headerH;
+    private int headerH, musicW;
 
     // scrolling
     private float scroll, scrollTarget;
@@ -106,9 +111,18 @@ public final class NightScreen extends NmScreen {
     private int layer;
     private int clipX0, clipY0, clipX1, clipY1;
 
-    // sidebar
-    private float indicatorY = -1;
-    private final float[] groupAnim = {1, 1};
+    // glass
+    private final Glass glass = new Glass();
+    private Tex.Live live;
+    private int[] swiz = new int[0];
+    private float lightX = Float.NaN, lightY;
+    /** Explanation of the widget under the mouse, shown as a small bubble. */
+    static String tip;
+    /** Milliseconds the glass took lately (for the developer test). */
+    public static double glassMs;
+
+    // dock: the marker is two drops, the second one follows late, so a jump pulls it long like liquid
+    private final float[] dropA = {-1, 0}, dropB = {-1, 0};
 
     // library
     private List<Library.Entry> entries = new ArrayList<>();
@@ -144,8 +158,14 @@ public final class NightScreen extends NmScreen {
         final List<Runnable> actions = new ArrayList<>();
         final List<Widgets.Style> styles = new ArrayList<>();
         final long at = System.currentTimeMillis();
+        /** Set for the quick search and the block picker: a list that follows what is typed. */
+        java.util.function.Function<String, List<Pick>> find;
+        List<Pick> found = List.of();
+        int at0, sel;
         Modal button(String label, Widgets.Style s, Runnable r) { labels.add(label); styles.add(s); actions.add(r); return this; }
     }
+
+    private record Pick(char icon, String label, String sub, Runnable run) {}
 
     private static final class CtxMenu {
         final int x, y;
@@ -168,6 +188,7 @@ public final class NightScreen extends NmScreen {
             page = c.rememberPage && c.lastPage >= 0 && c.lastPage < all.length ? all[c.lastPage] : Page.HOME;
         }
         particles = new Particles(c.particles ? c.particleCount : 0);
+        MC.capture(glass::backdrop); // the frame on screen right now is what the glass bends
         MenuMusic.open();
         Library.invalidate();
         Library.syncLitematica(false);
@@ -200,6 +221,8 @@ public final class NightScreen extends NmScreen {
     @Override
     public void removed() {
         MenuMusic.close();
+        if (live != null) live.close();
+        live = null;
         drawerView.close();
         bigView.close();
         super.removed();
@@ -238,21 +261,24 @@ public final class NightScreen extends NmScreen {
 
     @Override
     protected void init() {
-        pw = Math.min(width - 16, 720);
-        ph = Math.min(height - 16, 410);
-        px = (width - pw) / 2;
+        Ui.frame();
+        pw = Math.min(width - DOCK - 28, 780);
+        ph = Math.min(height - 18, 440);
+        dockX = (width - pw - DOCK - 9) / 2;
+        px = dockX + DOCK + 9;
         py = (height - ph) / 2;
-        cx = px + SB + 16;
-        cw = pw - SB - 30;
-        cy = py + 44;
+        cx = px + 16;
+        cw = pw - 34;
+        cy = py + 42;
         ch = ph - 52;
+        musicW = pw > 540 ? 112 : 22;
         clearContent();
         placed.clear();
         labels.clear();
         headerH = 0;
         contentH = 0;
 
-        searchField = new Widgets.Field(px + pw - 40 - 170, py + 11, 170, 20, "Search schematics…", search, "⌕", s -> { search = s; refilter(); });
+        searchField = new Widgets.Field(px + pw - 62 - musicW - 156, py + 11, 150, 20, "Search schematics…", search, "⌕", s -> { search = s; refilter(); });
         addWidget(searchField);
 
         switch (page) {
@@ -318,7 +344,8 @@ public final class NightScreen extends NmScreen {
 
     // ------------------------------------------------------------------ Selection page
 
-    private int selInfoY;
+    private int selInfoY, areasY;
+    private static String areaName = "";
 
     private void initSelection() {
         int y = cy + 6;
@@ -369,6 +396,13 @@ public final class NightScreen extends NmScreen {
             btn(x + bw3 + 2, yy, bw3, "- " + names[i], Widgets.Style.GHOST, () -> Selection.expand(d, -nudgeStep)).tip("Shrink the " + n + " side");
             btn(x + (bw3 + 2) * 2, yy, bw3, "⇢ " + names[i], Widgets.Style.GHOST, () -> Selection.shift(d, nudgeStep)).tip("Move the whole box " + n);
         }
+        y += 54;
+        label("SAVED AREAS", y, "remembered for this world or server");
+        y += 14;
+        add(new Widgets.Field(cx, y, cw - 116, 20, "Name for the current selection", areaName, "⚑", s -> areaName = s));
+        btn(cx + cw - 110, y, 110, "✚ Save area", Widgets.Style.PRIMARY, () -> { if (Areas.save(areaName)) areaName = ""; refresh(); });
+        areasY = y + 26;
+        contentH = Math.max(contentH, areasY - cy + Math.max(1, Areas.here().size()) * 28 + 6);
     }
 
     private void setPos(boolean first, BlockPos p) {
@@ -398,6 +432,29 @@ public final class NightScreen extends NmScreen {
         Ui.textCentered(g, font, "1", cx + 8, fy + 6, 0xFFFFFFFF);
         Ui.circle(g, cx + 8, fy + 36, 7, 0xFF5C8DFF);
         Ui.textCentered(g, font, "2", cx + 8, fy + 32, 0xFFFFFFFF);
+        y = areasY - s;
+        List<Areas.Area> areas = Areas.here();
+        if (areas.isEmpty()) Ui.text(g, font, "None yet. Handy for map rotations: save every map once and pick it here.", cx + 4, y + 5, Theme.MUTED, false);
+        for (Areas.Area ar : areas) {
+            if (y > cy + ch) break;
+            boolean now = Selection.complete() && Selection.dimension.equals(ar.dimension) && Selection.min().equals(new BlockPos(ar.x1, ar.y1, ar.z1)) && Selection.max().equals(new BlockPos(ar.x2, ar.y2, ar.z2));
+            float hv = anim("area" + ar.name, hot(cx, y, cw, 24) ? 1 : 0), sv = anim("areaS" + ar.name, now ? 1 : 0);
+            Ui.card(g, cx, y, cw, 24, 12, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.alpha(Theme.ACCENT2, sv * 0.8f));
+            Ui.text(g, font, "⚑", cx + 9, y + 8, Theme.lerp(Theme.MUTED, Theme.ACCENT2, sv), false);
+            Ui.text(g, font, Ui.clip(font, ar.name, cw / 2 - 30), cx + 24, y + 8, Theme.TEXT, false);
+            String d = Fmt.dims(ar.sizeX(), ar.sizeY(), ar.sizeZ()) + " · " + ar.dimension.replace("minecraft:", "").replace('_', ' ');
+            Ui.text(g, font, Ui.clip(font, d, cw / 2 - 40), cx + cw - 34 - Math.min(cw / 2 - 40, Ui.w(d)), y + 8, Theme.DIM, false);
+            hit(cx, y, cw - 28, 24, () -> { Widgets.clickSound(); Areas.select(ar); refresh(); });
+            ibtn(g, "areaX" + ar.name, cx + cw - 25, y + 3, 18, 18, "✕", Widgets.Style.ICON, true, () -> {
+                Modal m = new Modal();
+                m.title = "Forget this area?";
+                m.body = "\"" + ar.name + "\" is removed from the list. Nothing in the world changes.";
+                m.button("Forget", Widgets.Style.DANGER, () -> { Areas.delete(ar); refresh(); });
+                m.button("Cancel", Widgets.Style.GHOST, null);
+                openModal(m);
+            });
+            y += 28;
+        }
     }
 
     // ------------------------------------------------------------------ Save page
@@ -468,9 +525,9 @@ public final class NightScreen extends NmScreen {
             float h = anim(id, hov ? 1 : 0);
             float sel = anim(id + "s", on ? 1 : 0);
             Ui.shadow(g, x, y + 2, w, 50, 5, Theme.alpha(f.color, 0.15f * sel + 0.1f * h));
-            Ui.card(g, x, y, w, 50, 8, Theme.lerp(Theme.CARD, Theme.CARD_HI, h), Theme.lerp(Theme.BORDER, f.color, Math.max(sel * 0.8f, h * 0.4f)));
-            Ui.round(g, x + 8, y + 9, 10, 10, 5, Theme.lerp(0xFF2E3446, f.color, sel));
-            if (sel > 0.5f) Ui.text(g, font, "✔", x + 10, y + 10, Theme.alpha(0xFF10131B, sel), false);
+            Ui.card(g, x, y, w, 50, 14, Theme.lerp(Theme.CARD, Theme.CARD_HI, h), Theme.lerp(Theme.BORDER, f.color, Math.max(sel * 0.8f, h * 0.4f)));
+            Ui.round(g, x + 8, y + 9, 10, 10, 5, Theme.lerp(Theme.TRACK, f.color, sel));
+            if (sel > 0.05f) Ui.icon(g, '✔', x + 13, y + 14, 8, Theme.alpha(0xFF10131B, sel), 0);
             Ui.text(g, font, f.ext, x + 24, y + 10, Theme.lerp(Theme.MUTED, Theme.TEXT, sel), false);
             Ui.text(g, font, Ui.clip(font, desc[i], w - 16), x + 8, y + 30, Theme.DIM, false);
             final int fi = i;
@@ -484,7 +541,7 @@ public final class NightScreen extends NmScreen {
         }
         // summary
         y = saveSummaryY - s;
-        Ui.card(g, cx, y, cw, 46, 8, 0xFF1A1F2C, Theme.BORDER);
+        Ui.card(g, cx, y, cw, 46, 14, Theme.WELL, Theme.BORDER);
         if (!Selection.complete()) {
             Ui.text(g, font, "No selection yet - set pos1 and pos2 first (Selection page or the wand).", cx + 10, y + 9, Theme.WARN, false);
             return;
@@ -545,21 +602,22 @@ public final class NightScreen extends NmScreen {
         // header: chips + source + sort + view
         String[] chips = {"All", "★ Favorites", "Nightmatic", "Schem", "Litematic"};
         for (int i = 0; i < chips.length; i++) {
-            int w = font.width(chips[i]) + 16;
+            int w = Ui.w(chips[i]) + 16;
             final int ci = i;
             chip(g, "chip" + i, x, y, w, 20, chips[i], chip == i, () -> { chip = ci; scrollTarget = 0; refilter(); });
             x += w + 4;
         }
-        int rx = cx + cw - 22;
+        int rx = cx + cw - 44;
+        ibtn(g, "folder", rx + 24, y, 20, 20, "⌸", Widgets.Style.ICON, true, () -> Actions.openFolder(curSource().dir()));
         ibtn(g, "view", rx, y, 20, 20, c.gridView ? "☰" : "▦", Widgets.Style.ICON, true, () -> { c.gridView = !c.gridView; NmConfig.save(); listAt = System.currentTimeMillis(); });
         String sortName = new String[]{"Newest", "Name", "Size"}[Math.floorMod(c.sortMode, 3)];
-        int sw = font.width("Sort: " + sortName) + 16;
+        int sw = Ui.w("Sort: " + sortName) + 16;
         rx -= sw + 4;
         ibtn(g, "sort", rx, y, sw, 20, "Sort: " + sortName, Widgets.Style.GHOST, true, () -> { c.sortMode = (c.sortMode + 1) % 3; NmConfig.save(); refilter(); });
-        int srcW = font.width("⌂ " + source.label) + 18;
+        int srcW = Ui.w("⌸ " + source.label) + 18;
         rx -= srcW + 4;
         if (rx > x + 4 && page == Page.LIBRARY) {
-            ibtn(g, "src", rx, y, srcW, 20, "⌂ " + source.label, Widgets.Style.GHOST, true, () -> {
+            ibtn(g, "src", rx, y, srcW, 20, "⌸ " + source.label, Widgets.Style.GHOST, true, () -> {
                 Library.Source[] all = Library.Source.values();
                 source = all[(source.ordinal() + 1) % all.length];
                 selected = null;
@@ -617,11 +675,10 @@ public final class NightScreen extends NmScreen {
         float old = Ui.alpha;
         Ui.alpha *= a;
         Ui.shadow(g, x, y + 2, w, h, 6, Theme.alpha(lc, 0.18f));
-        Ui.roundGradient(g, x, y, w, h, 11, Theme.lerp(0xFF1A2230, lc, 0.32f), Theme.lerp(0xFF1A2230, Theme.ACCENT2, 0.22f));
-        Ui.roundOutline(g, x, y, w, h, 11, Theme.alpha(lc, 0.45f));
+        Ui.card(g, x, y, w, h, 16, Theme.alpha(lc, 0.28f), Theme.alpha(lc, 0.5f));
         float pulse = 0.6f + 0.4f * (float) Math.sin(System.currentTimeMillis() / 600.0);
         Ui.glow(g, x + 24, y + h / 2, 44, Theme.alpha(lc, 0.35f * pulse));
-        Ui.textScaled(g, font, "◈", x + 16, y + 14, 2f, 0xFFFFFFFF, true);
+        Ui.icon(g, '◈', x + 24, y + h / 2f, 22, 0xFFFFFFFF, 0);
         boolean inst = Nightmatica.litematicaInstalled();
         List<Library.Entry> all = Library.scanCached(Library.Source.LITEMATICA);
         int count = all.size();
@@ -679,11 +736,11 @@ public final class NightScreen extends NmScreen {
         int fc = e.format().color;
         Ui.shadow(g, x, y + 3, w, h, 8, Theme.alpha(0xFF000000, 0.38f + 0.14f * hv));
         if (on > 0.02f) Ui.shadow(g, x, y, w, h, 7, Theme.alpha(Theme.ACCENT, 0.22f * on));
-        Ui.card(g, x, y, w, h, 10, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.lerp(Theme.BORDER, Theme.ACCENT2, Math.max(hv * 0.55f, sv)));
+        Ui.card(g, x, y, w, h, 14, Theme.lerp(Theme.CARD, Theme.CARD_HI, on), Theme.alpha(Theme.ACCENT2, Math.max(hv * 0.4f, sv)));
 
         // preview
         int bx = x + 5, bw = w - 10, boxY = y + 5, bh = h - 36;
-        Ui.round(g, bx, boxY, bw, bh, 7, 0xFF11151E);
+        Ui.pane(bx, boxY, bw, bh, 10).tint(Theme.WELL).shadow(0).bend(0.5f);
         pushClip(g, bx, boxY, bx + bw, boxY + bh);
         Ui.glow(g, bx + bw / 2, boxY + bh, (int) (bw * 1.1f), Theme.alpha(fc, 0.16f + 0.14f * hv));
         popClip(g);
@@ -695,11 +752,10 @@ public final class NightScreen extends NmScreen {
             int tw = Math.max(1, Math.round(info.meta().previewW * k)), th = Math.max(1, Math.round(info.meta().previewH * k));
             g.blit(tex, bx + (bw - tw) / 2, boxY + (bh - th) / 2, 0, 0, tw, th, tw, th, tw, th, Ui.a(0xFFFFFFFF));
         } else {
-            String glyph = switch (e.format()) { case NIGHTMATIC -> "☾"; case SCHEM -> "▣"; case LITEMATIC -> "◈"; };
-            Ui.textScaled(g, font, glyph, bx + bw / 2 - (int) (font.width(glyph) * 1.25f), boxY + bh / 2 - 9, 2.5f, Theme.lerp(fc, 0xFFFFFFFF, 0.25f * hv), false);
+            char glyph = switch (e.format()) { case NIGHTMATIC -> '☾'; case SCHEM -> '▣'; case LITEMATIC -> '◈'; };
+            Ui.icon(g, glyph, bx + bw / 2f, boxY + bh / 2f, 26 + 3 * hv, Theme.lerp(fc, 0xFFFFFFFF, 0.25f * hv), 0);
         }
-        Ui.roundOutline(g, bx, boxY, bw, bh, 7, 0x14FFFFFF);
-        shine(g, id, hov, hv, x, y, w, h, 10);
+        shine(g, id, hov, hv, x, y, w, h, 14);
 
         // name and details
         Ui.text(g, font, Ui.clip(font, e.name(), w - 16), x + 8, y + h - 26, Theme.lerp(Theme.TEXT, 0xFFFFFFFF, hv), false);
@@ -738,10 +794,10 @@ public final class NightScreen extends NmScreen {
                 float pa = anim(id + ">" + to.id, phov ? 1 : 0);
                 int qy = restY + (y - by) + Math.round((1 - hv) * 4);
                 Ui.alpha *= fa * hv;
-                Ui.round(g, qx, qy, pwid, 14, 7, Theme.lerp(0xF0171C28, to.color, pa));
+                Ui.round(g, qx, qy, pwid, 14, 7, Theme.lerp(0xC0101528, to.color, pa));
                 Ui.roundOutline(g, qx, qy, pwid, 14, 7, Theme.alpha(to.color, 0.7f));
                 String lbl = Ui.clip(font, "⇄ " + to.ext, pwid - 6);
-                Ui.text(g, font, lbl, qx + (pwid - font.width(lbl)) / 2, qy + 3, Theme.lerp(to.color, 0xFF10131B, pa), false);
+                Ui.text(g, font, lbl, qx + (pwid - Ui.w(lbl)) / 2, qy + 3, Theme.lerp(to.color, 0xFF10131B, pa), false);
                 Ui.alpha = old;
                 hit(qx, restY, pwid, 14, () -> { Widgets.clickSound(); Actions.convert(e.path(), to); });
             }
@@ -750,8 +806,8 @@ public final class NightScreen extends NmScreen {
 
     /** Small label that stays readable on top of any picture; {@code right} is its right edge. */
     private void tagPill(Gfx g, int right, int y, String s, int color) {
-        int w = font.width(s) + 8;
-        Ui.round(g, right - w, y, w, 12, 6, 0xE0141923);
+        int w = Ui.w(s) + 8;
+        Ui.round(g, right - w, y, w, 12, 6, 0xA0101528);
         Ui.roundOutline(g, right - w, y, w, 12, 6, Theme.alpha(color, 0.45f));
         Ui.text(g, font, s, right - w + 4, y + 2, color, false);
     }
@@ -765,18 +821,18 @@ public final class NightScreen extends NmScreen {
         Ui.alpha *= a;
         x += (int) ((1 - a) * 16);
         boolean sel = selected != null && selected.path().equals(e.path());
-        Ui.card(g, x, y, w, h, 7, Theme.lerp(Theme.CARD, Theme.CARD_HI, Math.max(hv, sel ? 0.8f : 0)), sel ? Theme.ACCENT : Theme.BORDER);
-        Ui.round(g, x + 6, y + 6, 3, h - 12, 1, e.format().color);
+        Ui.card(g, x, y, w, h, h / 2, Theme.lerp(Theme.CARD, Theme.CARD_HI, Math.max(hv, sel ? 0.8f : 0)), sel ? Theme.ACCENT2 : Theme.BORDER);
+        Ui.circle(g, x + 11, y + h / 2, 3, e.format().color);
         boolean fav = Library.favorite(e.path());
         String name = (fav ? "★ " : "") + (e.kept() ? "[kept] " : "") + (e.folder().isEmpty() ? "" : e.folder() + "/") + e.name();
-        Ui.text(g, font, Ui.clip(font, name, w - 200), x + 16, y + 5, fav ? Theme.WARN : Theme.TEXT, false);
-        Ui.text(g, font, Ui.clip(font, e.format().ext + "  ·  " + Fmt.bytes(e.size()) + "  ·  " + Fmt.date(e.modified()), w - 200), x + 16, y + 15, Theme.DIM, false);
+        Ui.text(g, font, Ui.clip(font, name, w - 200), x + 20, y + 5, fav ? Theme.WARN : Theme.TEXT, false);
+        Ui.text(g, font, Ui.clip(font, e.format().ext + "  ·  " + Fmt.bytes(e.size()) + "  ·  " + Fmt.date(e.modified()), w - 200), x + 20, y + 15, Theme.DIM, false);
         Ui.alpha = old;
         hit(x, y, w, h, () -> entryClick(e), () -> openCardMenu(e));
         int bx = x + w - 6;
         for (Formats.Format to : Formats.Format.values()) {
             if (to == e.format()) continue;
-            int bw = font.width("⇄ " + to.ext) + 12;
+            int bw = Ui.w("⇄ " + to.ext) + 12;
             bx -= bw + 4;
             Ui.alpha *= a;
             ibtn(g, id + ">" + to.id, bx, y + 5, bw, 16, "⇄ " + to.ext, Widgets.Style.GHOST, true, () -> Actions.convert(e.path(), to));
@@ -791,7 +847,7 @@ public final class NightScreen extends NmScreen {
         float old = Ui.alpha;
         Ui.alpha *= a;
         Ui.shadow(g, x, y + 2, w, h, 6, 0x55000000);
-        Ui.card(g, x, y, w, h, 10, 0xFF1B202C, Theme.BORDER);
+        Ui.card(g, x, y, w, h, 16, 0x22FFFFFF, 0x28FFFFFF);
         int ix = x + 10, iw = w - 20;
         int ty = y + 10;
         Library.Info info = Library.info(e);
@@ -850,7 +906,7 @@ public final class NightScreen extends NmScreen {
     /** 3D model (or 2D map / status) of a schematic inside a rounded box; click-drag rotates, ⤢ enlarges. */
     private void previewBox(Gfx g, Library.Entry e, Library.Info info, int x, int y, int w, int h) {
         NmConfig c = NmConfig.get();
-        Ui.round(g, x, y, w, h, 8, 0xFF10141D);
+        Ui.pane(x, y, w, h, 12).tint(Theme.WELL).shadow(0).bend(0.6f);
         Ui.glow(g, x + w / 2, y + h - 6, w, Theme.alpha(Theme.ACCENT, 0.12f));
         Model3D.Status st = c.preview3d ? Model3D.request(e.path(), e.modified(), e.size(), forceModel) : Model3D.Status.NONE;
         forceModel = false;
@@ -892,7 +948,6 @@ public final class NightScreen extends NmScreen {
                 default -> { if (tex == null) Ui.textCentered(g, font, "3D preview off", x + w / 2, y + h / 2 - 4, Theme.DIM); }
             }
         }
-        Ui.roundOutline(g, x, y, w, h, 8, Theme.BORDER);
     }
 
     private void openViewer(Library.Entry e) {
@@ -911,7 +966,7 @@ public final class NightScreen extends NmScreen {
         float a = Ui.easeOutCubic(Anim.progress(viewerAt, 260));
         float old = Ui.alpha;
         Ui.alpha *= a;
-        Ui.round(g, px, py, pw, ph, 12, 0xB0070910);
+        Ui.sheet(g, px, py, pw, ph, 22);
         int w = pw - 40, h = ph - 40;
         int x = px + 20, y = py + 20;
         float sc = 0.92f + 0.08f * Ui.easeOutBack(Anim.progress(viewerAt, 340));
@@ -920,7 +975,7 @@ public final class NightScreen extends NmScreen {
         g.scale(sc, sc);
         g.translate(-(x + w / 2f), -(y + h / 2f));
         Ui.shadow(g, x, y + 4, w, h, 16, 0xAA000000);
-        Ui.card(g, x, y, w, h, 14, 0xFC12161F, Theme.BORDER_HI);
+        Ui.card(g, x, y, w, h, 20, 0x30000010, 0x30FFFFFF);
         Ui.glow(g, x + w / 2, y + h - 30, w, Theme.alpha(Theme.ACCENT, 0.16f));
         Ui.glow(g, x + w / 2, y + 40, w / 2, Theme.alpha(Theme.ACCENT2, 0.06f));
         Ui.textScaled(g, font, e.name(), x + 16, y + 13, 1.3f, Theme.TEXT, false);
@@ -941,7 +996,7 @@ public final class NightScreen extends NmScreen {
             spinner(g, vx + vw / 2, vy + vh / 2, 12, Theme.ACCENT2);
             Ui.textCentered(g, font, "Building 3D model…", vx + vw / 2, vy + vh / 2 + 20, Theme.MUTED);
         }
-        Ui.text(g, font, "drag: rotate · scroll: zoom · R: reset · Esc: close", x + 16, y + h - 24, Theme.DIM, false);
+        Ui.text(g, font, "Drag to turn · scroll to zoom · R resets", x + 16, y + h - 24, Theme.DIM, false);
         int bx = x + w - 16 - 70;
         ibtn(g, "vLoad", bx, y + h - 30, 70, 20, "Load", Widgets.Style.PRIMARY, true, () -> { viewer = null; Actions.load(e.path(), NmConfig.get().loadAtOriginal); go(Page.PLACEMENT); });
         bx -= 76;
@@ -990,7 +1045,7 @@ public final class NightScreen extends NmScreen {
         m.item("Load at my feet", Theme.TEXT, () -> { Actions.load(e.path(), false); go(Page.PLACEMENT); });
         m.item("View in 3D", Theme.ACCENT2, () -> openViewer(e));
         if (dev.nightmatica.net.NightNet.backend() != null && dev.nightmatica.net.NightNet.backend().canUpload()) {
-            m.item("Upload to server (FAWE-Night)", Theme.ACCENT2, () -> { Actions.upload(e.path(), false); go(Page.JOBS); });
+            m.item("Upload to server (NightmaticaSRV)", Theme.ACCENT2, () -> { Actions.upload(e.path(), false); go(Page.JOBS); });
             m.item("Upload + load into FAWE clipboard", Theme.ACCENT2, () -> { Actions.upload(e.path(), true); go(Page.JOBS); });
         }
         m.sep();
@@ -1107,9 +1162,22 @@ public final class NightScreen extends NmScreen {
         btn(cx + (qw + 4) * 4, y, qw, "Mirror Z", Widgets.Style.GHOST, () -> p.toggleMirror(Mirror.LEFT_RIGHT));
         btn(cx + (qw + 4) * 5, y, qw, "Reset", Widgets.Style.GHOST, () -> { p.rotation = Rotation.NONE; p.mirror = Mirror.NONE; });
         y += 30;
+        int half = (cw - 6) / 2;
+        label("GHOST BLOCKS", y, "see it in the world before you paste, or build it by hand");
+        y += 14;
+        toggle(cx, y, half, "Show ghost blocks", () -> c.ghost, v -> { c.ghost = v; Ghost.restart(); }, "Blocks that are still missing appear see-through around you; walk through the build before you paste it");
+        toggle(cx + half + 6, y, half, "Mark wrong blocks red", () -> c.ghostWrong, v -> { c.ghostWrong = v; Ghost.restart(); }, null);
+        y += 24;
+        add(new Widgets.Cycle(cx, y, half, 20, "Layers", new String[]{"Everything", "One layer", "Up to layer"}, () -> c.layerMode, i -> { c.layerMode = i; NmConfig.save(); Ghost.restart(); refresh(); })).tip("Build floor by floor. Layer up and Layer down can be bound in Controls.");
+        add(new Widgets.Slider(cx + half + 6, y, half, 20, "Distance", 4, 32, 1, () -> c.ghostRange, v -> { c.ghostRange = (int) v; Ghost.restart(); }, v -> (int) v + " blocks"));
+        y += 24;
+        if (c.layerMode != 0) {
+            add(new Widgets.Slider(cx, y, cw, 20, "Layer", 1, Math.max(2, p.sizeY()), 1, () -> Math.min(p.sizeY(), Ghost.layer + 1), v -> { Ghost.layer = Math.min(p.sizeY(), (int) v) - 1; Ghost.restart(); }, v -> (int) v + " of " + p.sizeY()));
+            y += 24;
+        }
+        y += 6;
         label("PASTE", y);
         y += 14;
-        int half = (cw - 6) / 2;
         toggle(cx, y, cw, "Replace everything in the area", () -> c.fullReplace, v -> { c.fullReplace = v; refresh(); },
                 "On: the area ends up exactly like the schematic. Its air clears the blocks that were there. Off: choose below what gets replaced.");
         y += 24;
@@ -1167,9 +1235,9 @@ public final class NightScreen extends NmScreen {
             case WORLDEDIT -> (Cmd.fawe() ? "FAWE" : "WorldEdit") + " //set + /fill (OP)";
         };
         modeLine = Ui.clip(font, modeLine, cw / 2);
-        int w = font.width(modeLine) + 14;
-        Ui.round(g, cx + cw - w - 8, y + 8, w, 14, 7, Theme.alpha(why != null ? Theme.WARN : Theme.GOOD, 0.15f));
-        Ui.text(g, font, modeLine, cx + cw - w - 1, y + 11, why != null ? Theme.WARN : Theme.GOOD, false);
+        int w = Ui.w(modeLine) + 14;
+        Ui.round(g, cx + cw - w - 8, y + 8, w, 14, 7, 0x70080C1C);
+        Ui.text(g, font, modeLine, cx + cw - w - 1, y + 11, why != null ? Theme.WARN : Theme.TEXT, false);
     }
 
     // ------------------------------------------------------------------ Jobs page
@@ -1199,14 +1267,14 @@ public final class NightScreen extends NmScreen {
             };
             int yy = y + (int) ((1 - a) * 8);
             if (!j.finished()) Ui.shadow(g, cx, yy, cw, h, 5, Theme.alpha(accent, 0.18f + 0.08f * (float) Math.sin(System.currentTimeMillis() / 400.0)));
-            Ui.card(g, cx, yy, cw, h, 9, Theme.CARD, Theme.alpha(accent, j.finished() ? 0.35f : 0.7f));
+            Ui.card(g, cx, yy, cw, h, 16, Theme.CARD, Theme.alpha(accent, j.finished() ? 0.3f : 0.75f));
             Ui.circle(g, cx + 16, yy + 16, 8, Theme.alpha(accent, 0.18f));
             String icon = switch (j.state()) { case DONE -> "✔"; case FAILED -> "✖"; case CANCELLED -> "■"; case WAITING -> "…"; default -> "⚡"; };
             Ui.textCentered(g, font, icon, cx + 16, yy + 12, accent);
             int right = j.finished() ? 10 : (j instanceof CaptureJob && j.state() == Job.State.WAITING ? 150 : 80);
             Ui.text(g, font, Ui.clip(font, j.title, cw - right - 90), cx + 32, yy + 7, Theme.TEXT, false);
             String pct = j.finished() ? Fmt.duration(j.elapsedMs()) : Math.round(j.fraction() * 100) + "%";
-            Ui.text(g, font, pct, cx + cw - right - font.width(pct), yy + 7, accent, false);
+            Ui.text(g, font, pct, cx + cw - right - Ui.w(pct), yy + 7, accent, false);
             String line = j.finished() ? j.result() : j.stage() + (j.detail().isEmpty() ? "" : " · " + j.detail());
             long eta = j.etaMs();
             if (!j.finished() && eta > 0) line += " · ~" + Fmt.duration(eta) + " left";
@@ -1242,6 +1310,33 @@ public final class NightScreen extends NmScreen {
         Actions.materials(l -> materials = l);
     }
 
+    private final Map<net.minecraft.world.level.block.Block, Integer> have = new HashMap<>();
+    private int haveAt = -100;
+
+    private int haveOf(net.minecraft.world.level.block.Block b) {
+        if (ticks - haveAt > 20) { have.clear(); haveAt = ticks; }
+        return have.computeIfAbsent(b, Actions::carried);
+    }
+
+    /** Search box over every block of the game; the choice replaces {@code from} in the loaded schematic. */
+    private void pickSwap(net.minecraft.world.level.block.Block from) {
+        openPicker("Swap " + from.getName().getString() + " for...", "Type a block name", q -> {
+            List<Pick> l = new ArrayList<>();
+            for (net.minecraft.world.level.block.Block b : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+                String n = b.getName().getString(), id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString();
+                if (b != from && matches(q, n + " " + id)) l.add(new Pick('▣', n, id.replace("minecraft:", ""), () -> { if (Actions.swap(from, b)) loadMaterials(); }));
+            }
+            l.sort(Comparator.comparingInt((Pick p) -> p.label.toLowerCase(Locale.ROOT).startsWith(q) ? 0 : 1).thenComparingInt(p -> p.label.length()));
+            return l;
+        });
+    }
+
+    private static boolean matches(String q, String text) {
+        String t = text.toLowerCase(Locale.ROOT);
+        for (String w : q.split("\\s+")) if (!t.contains(w)) return false;
+        return true;
+    }
+
     private void renderTools(Gfx g, int s) {
         int y = cy + 4 - s;
         int half = (cw - 8) / 2;
@@ -1270,7 +1365,7 @@ public final class NightScreen extends NmScreen {
         toolCard(g, cx, y, cw, 74, "⇄", "Batch convert", "Convert every schematic of a folder. Originals are kept; results go to .minecraft/nightmatica/.", Theme.ACCENT2);
         int bx = cx + 10;
         for (Library.Source src : Library.Source.values()) {
-            int w = font.width(src.label) + 16;
+            int w = Ui.w(src.label) + 16;
             chip(g, "bs" + src.ordinal(), bx, y + 48, w, 18, src.label, batchSource == src, () -> batchSource = src);
             bx += w + 4;
         }
@@ -1278,7 +1373,7 @@ public final class NightScreen extends NmScreen {
         bx += 14;
         Formats.Format[] fs = Formats.Format.values();
         for (int i = 0; i < fs.length; i++) {
-            int w = font.width(fs[i].ext) + 16;
+            int w = Ui.w(fs[i].ext) + 16;
             final int fi = i;
             chip(g, "bf" + i, bx, y + 48, w, 18, fs[i].ext, batchFormat == i, () -> batchFormat = fi);
             bx += w + 4;
@@ -1291,12 +1386,13 @@ public final class NightScreen extends NmScreen {
         Placement p = Actions.placement;
         boolean matsHere = materials != null && p != null && materialsFor.equals(p.name);
         int listH = matsHere ? Math.min(materials.size(), 40) * 14 + 6 : 0;
-        toolCard(g, cx, y, cw, 74 + listH, "▤", "Material list",
+        toolCard(g, cx, y, cw, 74 + listH, "▤", "Materials & block swap",
                 p == null ? "Load a schematic to count its blocks." : matsHere
-                        ? materials.size() + " block types in " + materialsFor : "Count every block in " + p.name + ".", Theme.WARN);
+                        ? materials.size() + " block types in " + materialsFor + ". Click one to swap it for another block." : "Count every block in " + p.name + ".", Theme.WARN);
         ibtn(g, "tMat", cx + 10, y + 48, 120, 18, "Count blocks", Widgets.Style.PRIMARY, p != null, this::loadMaterials);
         if (matsHere && !materials.isEmpty()) {
-            ibtn(g, "tMatCopy", cx + 136, y + 48, 120, 18, "Copy as text", Widgets.Style.GHOST, true, () -> {
+            if (Actions.edited) ibtn(g, "tSave", cx + 262, y + 48, 120, 18, "⬇ Save a copy", Widgets.Style.PRIMARY, true, Actions::saveCopy);
+            ibtn(g, "tMatCopy", cx + 136, y + 48, 120, 18, "⧉ Copy as text", Widgets.Style.GHOST, true, () -> {
                 StringBuilder sb = new StringBuilder("Materials for " + materialsFor + "\n");
                 for (Actions.Material m : materials) sb.append(m.count()).append(" x ").append(m.block().getName().getString())
                         .append("  (").append(Fmt.compact((m.count() + 63) / 64)).append(" stacks)\n");
@@ -1307,11 +1403,16 @@ public final class NightScreen extends NmScreen {
             int ly = y + 74;
             for (int i = 0; i < Math.min(40, materials.size()); i++) {
                 Actions.Material m = materials.get(i);
-                int barW = (int) ((cw - 240) * (m.count() / (double) Math.max(1, max)));
-                Ui.text(g, font, Ui.clip(font, m.block().getName().getString(), 150), cx + 12, ly + 2, Theme.TEXT, false);
-                Ui.round(g, cx + 170, ly + 3, Math.max(3, barW), 6, 3, Theme.alpha(Theme.ACCENT, 0.7f));
-                String n = Fmt.num(m.count());
-                Ui.text(g, font, n, cx + cw - 12 - font.width(n), ly + 2, Theme.MUTED, false);
+                boolean mh = hot(cx + 6, ly - 1, cw - 12, 14);
+                float mv = anim("mat" + i, mh ? 1 : 0);
+                if (mv > 0.02f) Ui.round(g, cx + 6, ly - 1, cw - 12, 14, 7, Theme.alpha(0x30FFFFFF, mv));
+                int have = haveOf(m.block()), barW = (int) ((cw - 330) * (m.count() / (double) Math.max(1, max)));
+                Ui.text(g, font, Ui.clip(font, m.block().getName().getString(), 150), cx + 14, ly + 2, Theme.TEXT, false);
+                Ui.round(g, cx + 172, ly + 3, Math.max(6, barW), 6, 3, Theme.alpha(Theme.ACCENT2, 0.75f));
+                String n = Fmt.num(m.count()) + (have > 0 ? " · have " + Fmt.num(have) : "");
+                if (mh) n = "⇄ Swap · " + n;
+                Ui.text(g, font, n, cx + cw - 14 - Ui.w(n), ly + 2, have >= m.count() ? Theme.GOOD : Theme.MUTED, false);
+                hit(cx + 6, ly - 1, cw - 12, 14, () -> { Widgets.clickSound(); pickSwap(m.block()); });
                 ly += 14;
             }
         } else if (materials == null && p != null && materialsFor.equals(p.name)) {
@@ -1319,7 +1420,7 @@ public final class NightScreen extends NmScreen {
         }
         y += 82 + listH;
         // Folders
-        toolCard(g, cx, y, cw, 74, "☰", "Folders", "Where schematics live. Nightmatica also lists Litematica's and WorldEdit's folders.", Theme.ACCENT);
+        toolCard(g, cx, y, cw, 74, "⌸", "Folders", "Where schematics live. Nightmatica also lists Litematica's and WorldEdit's folders.", Theme.ACCENT);
         Library.Source[] srcs = Library.Source.values();
         int fw = (cw - 20 - (srcs.length - 1) * 4) / srcs.length;
         for (int i = 0; i < srcs.length; i++) {
@@ -1334,17 +1435,12 @@ public final class NightScreen extends NmScreen {
         boolean hov = hot(x, y, w, h);
         float hv = anim("tc" + title, hov ? 1 : 0);
         Ui.shadow(g, x, y + 2, w, h, 5, Theme.alpha(0xFF000000, 0.3f));
-        Ui.card(g, x, y, w, h, 10, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv * 0.5f), Theme.lerp(Theme.BORDER, Theme.alpha(color, 0.8f), hv * 0.6f));
-        Ui.round(g, x + 10, y + 10, 22, 22, 7, Theme.alpha(color, 0.18f));
-        Ui.textCentered(g, font, icon, x + 21, y + 17, color);
+        Ui.card(g, x, y, w, h, 16, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv * 0.4f), Theme.alpha(color, hv * 0.5f));
+        Ui.pane(x + 9, y + 9, 24, 24, 12).tint(Theme.alpha(color, 0.55f)).shadow(0.3f);
+        Ui.icon(g, icon.charAt(0), x + 21, y + 21, 13 + hv, 0xFFFFFFFF, 0);
         Ui.text(g, font, title, x + 40, y + 11, Theme.TEXT, false);
-        List<net.minecraft.util.FormattedCharSequence> lines = font.split(Component.literal(desc), w - 50);
         int ly = y + 23;
-        for (int i = 0; i < Math.min(2, lines.size()); i++) {
-            int c = Ui.a(Theme.MUTED);
-            if ((c >>> 24) > 8) g.drawString(font, lines.get(i), x + 40, ly, c, false);
-            ly += 10;
-        }
+        for (String l : Ui.wrap(desc, w - 52, 2)) { Ui.text(g, font, l, x + 40, ly, Theme.MUTED, false); ly += 10; }
     }
 
     // ------------------------------------------------------------------ Home page
@@ -1354,10 +1450,7 @@ public final class NightScreen extends NmScreen {
         // hero
         int hh = 74;
         float a = Ui.easeOutCubic(Anim.progress(pageAt, 420));
-        int heroL = Theme.lerp(0xFF1B2133, Theme.ACCENT, 0.55f), heroR = Theme.lerp(0xFF1B2133, Theme.ACCENT2, 0.35f);
-        Ui.shadow(g, cx, y + 3, cw, hh, 8, 0x55000000);
-        Ui.roundGradient(g, cx, y, cw, hh, 12, heroL, heroR);
-        Ui.roundOutline(g, cx, y, cw, hh, 12, 0x40FFFFFF);
+        Ui.pane(cx, y, cw, hh, 20).tint(Theme.alpha(Theme.lerp(Theme.ACCENT, Theme.ACCENT2, 0.3f), 0.42f)).shadow(0.6f);
         long t = System.currentTimeMillis();
         for (int i = 0; i < 14; i++) {
             float sx = (float) ((i * 0.6180339 + 0.13) % 1.0), sy = (float) ((i * 0.3819660 + 0.27) % 1.0);
@@ -1365,14 +1458,16 @@ public final class NightScreen extends NmScreen {
             int px0 = cx + (int) (cw * 0.45f + sx * cw * 0.5f), py0 = y + 8 + (int) (sy * (hh - 16));
             Ui.glow(g, px0, py0, 6, Theme.alpha(0xFFFFFFFF, 0.6f * tw));
         }
-        Ui.moon(g, cx + cw - 46, y + hh / 2, 16, Theme.lerp(heroL, heroR, 0.85f));
+        Ui.glow(g, cx + cw - 46, y + hh / 2, 96, 0x38FFFFFF);
+        Ui.icon(g, '☾', cx + cw - 46, y + hh / 2f, 42, 0xFFFFFFFF, Anim.enabled() ? (float) Math.sin(t / 2600.0) * 0.12f : 0);
+        if (minecraft.player != null) g.face(minecraft.player, cx + 16, y + 15, 20);
         String name = minecraft.player != null ? minecraft.player.getName().getString() : "builder";
         int hour = java.time.LocalTime.now().getHour();
         String greet = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
         g.push();
         g.translate((1 - a) * -10, 0);
-        Ui.textScaled(g, font, greet + ", " + name, cx + 16, y + 16, 1.6f, 0xFFFFFFFF, true);
-        Ui.text(g, font, "Schematics at the speed of night.", cx + 16, y + 38, 0xD8FFFFFF, false);
+        Ui.textScaled(g, font, greet + ", " + name, cx + 44, y + 15, 1.6f, 0xFFFFFFFF, true);
+        Ui.text(g, font, "Nightmatica " + (Nightmatica.VERSION.startsWith("V") ? "" : "V") + Nightmatica.VERSION + " · Minecraft " + MC.version(), cx + 44, y + 29, 0xD8FFFFFF, false);
         String tip = TIPS[(int) ((t / 9000) % TIPS.length)];
         Ui.text(g, font, Ui.clip(font, "Tip: " + tip, cw - 110), cx + 16, y + 54, 0xA8FFFFFF, false);
         g.pop();
@@ -1414,11 +1509,11 @@ public final class NightScreen extends NmScreen {
             String id = "rec" + i;
             boolean hov = hot(cx, y, cw, 24);
             float hv = anim(id, hov ? 1 : 0);
-            Ui.card(g, cx, y, cw, 24, 7, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.BORDER);
-            Ui.round(g, cx + 6, y + 6, 3, 12, 1, e.format().color);
-            Ui.text(g, font, Ui.clip(font, e.name() + e.format().ext, cw - 220), cx + 16, y + 8, Theme.TEXT, false);
+            Ui.card(g, cx, y, cw, 24, 12, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.BORDER);
+            Ui.circle(g, cx + 11, y + 12, 3, e.format().color);
+            Ui.text(g, font, Ui.clip(font, e.name() + e.format().ext, cw - 220), cx + 20, y + 8, Theme.TEXT, false);
             String meta = Fmt.bytes(e.size()) + " · " + Fmt.date(e.modified());
-            Ui.text(g, font, meta, cx + cw - 62 - font.width(meta), y + 8, Theme.DIM, false);
+            Ui.text(g, font, meta, cx + cw - 62 - Ui.w(meta), y + 8, Theme.DIM, false);
             hit(cx, y, cw - 60, 24, () -> { Widgets.clickSound(); go(Page.LIBRARY); selected = e; });
             ibtn(g, id + "l", cx + cw - 54, y + 3, 48, 18, "Load", Widgets.Style.PRIMARY, true, () -> { Actions.load(e.path(), NmConfig.get().loadAtOriginal); go(Page.PLACEMENT); });
             y += 28;
@@ -1433,11 +1528,15 @@ public final class NightScreen extends NmScreen {
             "Huge areas? .nightmatic has no size limit and saves in milliseconds.",
             "Verify (Tools) outlines every block that differs after a paste.",
             "Ctrl+F jumps to the Library search.",
+            "Ctrl+K finds any page, action or schematic from anywhere.",
+            "Load a schematic, close the menu and walk around it: ghost blocks show what is missing.",
+            "Bind Layer up and Layer down in Controls to build a schematic floor by floor.",
+            "Tools can swap any block of a loaded schematic for another one.",
             "Container Memory remembers chests you open on servers.",
             "Turn on Auto-Tour (OP) to capture areas bigger than your render distance.",
     };
 
-    private void tile(Gfx g, String id, int x, int y, int w, int h, String icon, String label, int index, Runnable r) {
+    private void tile(Gfx g, String id, int x, int y, int w, int h, char icon, String label, int index, Runnable r) {
         final int by = y;
         boolean hov = hot(x, by, w, h);
         float hv = anim(id, hov ? 1 : 0);
@@ -1447,16 +1546,13 @@ public final class NightScreen extends NmScreen {
         y += Math.round((1 - a) * 12 - hv * 2);
         Ui.shadow(g, x, y + 3, w, h, 8, Theme.alpha(0xFF000000, 0.36f));
         if (hv > 0.02f) Ui.shadow(g, x, y, w, h, 7, Theme.alpha(Theme.ACCENT, 0.24f * hv));
-        Ui.card(g, x, y, w, h, 10, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.lerp(Theme.BORDER, Theme.ACCENT2, hv * 0.6f));
-        // icon on a rounded accent badge
-        int bs = 34, bx = x + (w - bs) / 2, byy = y + 13;
-        Ui.shadow(g, bx, byy + 2, bs, bs, 6, Theme.alpha(Theme.ACCENT, 0.22f + 0.25f * hv));
-        Ui.roundGradient(g, bx, byy, bs, bs, 10, Theme.brighten(Theme.ACCENT, 0.08f * hv), Theme.lerp(Theme.ACCENT, Theme.ACCENT2, 0.55f + 0.3f * hv));
-        Ui.rect(g, bx + 10, byy + 1, bs - 20, 1, 0x30FFFFFF);
-        float sc = 1.6f + 0.2f * hv;
-        Ui.textScaled(g, font, icon, bx + bs / 2 - (int) (font.width(icon) * sc / 2), byy + bs / 2 - (int) (4 * sc), sc, 0xFFFFFFFF, false);
-        shine(g, id, hov, hv, x, y, w, h, 10);
-        Ui.text(g, font, label, x + (w - font.width(label)) / 2, y + h - 20, Theme.lerp(Theme.TEXT, 0xFFFFFFFF, hv), false);
+        Ui.card(g, x, y, w, h, 18, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.alpha(Theme.ACCENT2, hv * 0.5f));
+        // icon on a drop of coloured glass
+        float bs = 36 + 3 * hv, by0 = y + 31;
+        Ui.pane(x + (w - bs) / 2, by0 - bs / 2, bs, bs, bs / 2).tint(Theme.alpha(Theme.lerp(Theme.ACCENT, Theme.ACCENT2, 0.25f + 0.3f * hv), 0.72f)).glow(0.1f * hv).shadow(0.7f);
+        Ui.icon(g, icon, x + w / 2f, by0, 18 + 2 * hv, 0xFFFFFFFF, 0);
+        shine(g, id, hov, hv, x, y, w, h, 18);
+        Ui.text(g, font, label, x + (w - Ui.w(label)) / 2, y + h - 20, Theme.lerp(Theme.TEXT, 0xFFFFFFFF, hv), false);
         int line = Math.round((w - 24) * Ui.easeOutCubic(hv));
         if (line > 3) Ui.roundGradient(g, x + (w - line) / 2, y + h - 3, line, 2, 1, Theme.ACCENT, Theme.ACCENT2);
         Ui.alpha = old;
@@ -1466,8 +1562,7 @@ public final class NightScreen extends NmScreen {
     private void statCard(Gfx g, int x, int y, int w, int h, String title, String big, String sub, int color) {
         boolean hov = hot(x, y, w, h);
         float hv = anim("st" + title + x, hov ? 1 : 0);
-        Ui.card(g, x, y, w, h, 9, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv * 0.6f), Theme.BORDER);
-        Ui.round(g, x, y + 8, 3, h - 16, 1, color);
+        Ui.card(g, x, y, w, h, 14, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv * 0.6f), Theme.alpha(color, 0.25f + hv * 0.35f));
         Ui.text(g, font, title, x + 10, y + 7, Theme.DIM, false);
         Ui.text(g, font, Ui.clip(font, big, w - 20), x + 10, y + 18, Theme.TEXT, false);
         Ui.text(g, font, Ui.clip(font, sub, w - 20), x + 10, y + 30, Theme.MUTED, false);
@@ -1477,6 +1572,8 @@ public final class NightScreen extends NmScreen {
 
     private int swatchY, nowPlayingY;
 
+    private int half0() { return (cw - 6) / 2; }
+
     private void initAppearance() {
         NmConfig c = NmConfig.get();
         int y = cy + 6;
@@ -1484,6 +1581,13 @@ public final class NightScreen extends NmScreen {
         y += 14;
         swatchY = y;
         y += 46;
+        label("LIQUID GLASS", y);
+        y += 14;
+        add(new Widgets.Slider(cx, y, half0(), 22, "Light bending", 0, 2, 0.1, () -> c.glassBend, v -> c.glassBend = (float) v, v -> Math.round(v * 100) + "%")).tip("How strongly the edges bend the world behind the menu");
+        add(new Widgets.Slider(cx + half0() + 6, y, half0(), 22, "Darken the world", 0, 0.8, 0.05, () -> c.glassDim, v -> c.glassDim = (float) v, v -> Math.round(v * 100) + "%"));
+        y += 26;
+        add(new Widgets.Cycle(cx, y, half0(), 20, "Detail", new String[]{"Low", "Medium", "High"}, () -> c.glassDetail, i -> { c.glassDetail = i; NmConfig.save(); })).tip("Lower this if the menu stutters. The glass is drawn by the processor.");
+        y += 30;
         label("MOTION", y);
         y += 14;
         int half = (cw - 6) / 2;
@@ -1495,7 +1599,7 @@ public final class NightScreen extends NmScreen {
         add(new Widgets.Slider(cx + half + 6, y, half, 20, "Particle count", 10, 250, 10, () -> c.particleCount,
                 v -> { c.particleCount = (int) v; if (c.particles) particles.resize(c.particleCount); }, v -> String.valueOf((int) v)));
         y += 24;
-        toggle(cx, y, half, "Blur the world behind", () -> c.menuBlur, v -> c.menuBlur = v, null);
+        toggle(cx, y, half, "Remember last page", () -> c.rememberPage, v -> c.rememberPage = v, null);
         toggle(cx + half + 6, y, half, "Click sounds", () -> c.uiSounds, v -> c.uiSounds = v, null);
         y += 30;
         label("EFFECTS", y);
@@ -1519,8 +1623,7 @@ public final class NightScreen extends NmScreen {
         toggle(cx, y, half, "Tinted box faces", () -> c.renderFaces, v -> c.renderFaces = v, null);
         add(new Widgets.Slider(cx + half + 6, y, half, 20, "Label size", 0.5, 2.5, 0.1, () -> c.labelScale, v -> c.labelScale = (float) v, v -> String.format(Locale.ROOT, "%.1fx", v)));
         y += 24;
-        toggle(cx, y, half, "HUD (wand info, job cards)", () -> c.showHud, v -> c.showHud = v, null);
-        toggle(cx + half + 6, y, half, "Remember last page", () -> c.rememberPage, v -> c.rememberPage = v, null);
+        toggle(cx, y, half, "HUD (wand, layer, job cards)", () -> c.showHud, v -> c.showHud = v, null);
     }
 
     private void renderAppearance(Gfx g, int s) {
@@ -1535,12 +1638,11 @@ public final class NightScreen extends NmScreen {
             float hv = anim("sw" + i, hov ? 1 : 0);
             float sv = anim("sws" + i, sel ? 1 : 0);
             int col = Theme.accent(i);
-            Ui.card(g, x, y, w, 40, 9, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.lerp(Theme.BORDER, col, sv));
+            Ui.card(g, x, y, w, 40, 14, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.alpha(col, sv));
             if (sv > 0.02f) Ui.glow(g, x + w / 2, y + 14, 34, Theme.alpha(col, 0.45f * sv));
-            Ui.circle(g, x + w / 2, y + 14, 7 + Math.round(hv), col);
-            if (sv > 0.5f) Ui.ring(g, x + w / 2, y + 14, 10, Theme.alpha(0xFFFFFFFF, sv));
-            String nm = Ui.clip(font, Theme.ACCENT_NAMES[i], w - 6);
-            Ui.text(g, font, nm, x + (w - font.width(nm)) / 2, y + 27, sel ? Theme.TEXT : Theme.MUTED, false);
+            Ui.pane(x + w / 2f - 8 - hv, y + 6 - hv, 16 + hv * 2, 16 + hv * 2, 9).tint(Theme.alpha(col, 0.88f)).shadow(0.5f);
+            if (sv > 0.5f) Ui.ring(g, x + w / 2, y + 14, 11, Theme.alpha(0xFFFFFFFF, sv));
+            Ui.textFit(g, Theme.ACCENT_NAMES[i], x + w / 2f, y + 31, w - 8, sel ? Theme.TEXT : Theme.MUTED);
             final int ai = i;
             hit(x, y, w, 40, () -> { Widgets.clickSound(); c.accent = ai; Theme.apply(); NmConfig.save(); });
         }
@@ -1568,8 +1670,7 @@ public final class NightScreen extends NmScreen {
         int y = nowPlayingY - s;
         boolean on = MenuMusic.playing();
         Ui.shadow(g, cx, y + 3, cw, 54, 6, 0x44000000);
-        Ui.roundGradient(g, cx, y, cw, 54, 12, Theme.lerp(0xFF1B2133, Theme.ACCENT, 0.4f), Theme.lerp(0xFF1B2133, Theme.ACCENT2, 0.25f));
-        Ui.roundOutline(g, cx, y, cw, 54, 12, 0x30FFFFFF);
+        Ui.pane(cx, y, cw, 54, 18).tint(Theme.alpha(Theme.ACCENT, 0.4f)).shadow(0.5f);
         // equalizer
         long t = System.currentTimeMillis();
         for (int i = 0; i < 5; i++) {
@@ -1580,7 +1681,8 @@ public final class NightScreen extends NmScreen {
         }
         Ui.text(g, font, on ? "NOW PLAYING" : "MUSIC OFF", cx + 60, y + 12, 0xB0FFFFFF, false);
         Ui.textScaled(g, font, on ? MenuMusic.nowPlaying() : "Silence", cx + 60, y + 24, 1.5f, 0xFFFFFFFF, true);
-        ibtn(g, "playPause", cx + cw - 80, y + 17, 64, 20, NmConfig.get().music ? "Pause" : "Play", Widgets.Style.GHOST, true, () -> {
+        ibtn(g, "nextTrack", cx + cw - 38, y + 16, 22, 22, "⏭", Widgets.Style.GHOST, true, () -> { MenuMusic.skip(); refresh(); });
+        ibtn(g, "playPause", cx + cw - 64, y + 16, 22, 22, NmConfig.get().music ? "❚" : "▶", Widgets.Style.GHOST, true, () -> {
             NmConfig c = NmConfig.get();
             c.music = !c.music;
             NmConfig.save();
@@ -1632,8 +1734,8 @@ public final class NightScreen extends NmScreen {
         y += 24;
         btn(cx, y, half, "Upgrade saved files", Widgets.Style.GHOST, () -> { dev.nightmatica.FileUpgrade.start(true); go(Page.JOBS); })
                 .tip("Re-writes .schem/.nightmatic files from older Nightmatica versions (fixes entities in FAWE). Originals go to .backup-v3/");
-        toggle(cx + half + 6, y, half, "Paste through FAWE-Night", () -> c.serverPaste, v -> c.serverPaste = v,
-                "When the server runs the FAWE-Night plugin, Paste uploads the schematic and the server pastes it with FAWE - no command spam");
+        toggle(cx + half + 6, y, half, "Paste through NightmaticaSRV", () -> c.serverPaste, v -> c.serverPaste = v,
+                "When the server runs the NightmaticaSRV plugin, Paste uploads the schematic and the server pastes it with FAWE - no command spam");
         y += 24;
         btn(cx, y, half, "Open schematics folder", Widgets.Style.GHOST, () -> Actions.openFolder(Nightmatica.schematicsDir()));
         btn(cx + half + 6, y, half, "Import all Litematica files", Widgets.Style.GHOST, () -> { Actions.convertAll(Library.Source.LITEMATICA, Formats.Format.NIGHTMATIC); go(Page.JOBS); });
@@ -1675,12 +1777,20 @@ public final class NightScreen extends NmScreen {
         clipStack.push(new int[]{clipX0, clipY0, clipX1, clipY1});
         clipX0 = Math.max(clipX0, x0); clipY0 = Math.max(clipY0, y0); clipX1 = Math.min(clipX1, x1); clipY1 = Math.min(clipY1, y1);
         g.enableScissor(x0, y0, x1, y1);
+        glassClip();
     }
 
     private void popClip(Gfx g) {
         int[] c = clipStack.pop();
         clipX0 = c[0]; clipY0 = c[1]; clipX1 = c[2]; clipY1 = c[3];
         g.disableScissor();
+        glassClip();
+    }
+
+    private void glassClip() {
+        if (!Gfx.silent) return;
+        if (clipStack.isEmpty()) glass.noClip();
+        else glass.clip(Gfx.screenX(clipX0), Gfx.screenY(clipY0), Gfx.screenX(clipX1), Gfx.screenY(clipY1));
     }
 
     /** Immediate button: draws, animates, registers its click. */
@@ -1689,30 +1799,13 @@ public final class NightScreen extends NmScreen {
         float hv = anim("b:" + id, hov ? 1 : 0);
         float old = Ui.alpha;
         if (!enabled) Ui.alpha *= 0.4f;
-        int r0 = st == Widgets.Style.ICON || st == Widgets.Style.CHIP ? h / 2 : 6;
-        int text = Theme.TEXT;
-        switch (st) {
-            case PRIMARY -> {
-                Ui.shadow(g, x, y + 1, w, h, 4, Theme.alpha(Theme.ACCENT, 0.2f + 0.35f * hv));
-                Ui.roundGradient(g, x, y, w, h, r0, Theme.brighten(Theme.ACCENT, 0.1f * hv), Theme.brighten(Theme.ACCENT2, 0.12f * hv));
-            }
-            case DANGER -> Ui.card(g, x, y, w, h, r0, Theme.lerp(0xFF2A1A24, 0xFF4A1E30, hv), Theme.lerp(0xFF5A2A3C, Theme.BAD, hv));
-            case ICON, FLAT -> {
-                if (hv > 0.01f) Ui.round(g, x, y, w, h, r0, Theme.alpha(Theme.CARD_HI, hv));
-                text = Theme.lerp(Theme.MUTED, Theme.TEXT, hv);
-            }
-            default -> Ui.card(g, x, y, w, h, r0, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hv));
-        }
         long[] fx = clickFx.get(id);
+        float press = 0;
         if (fx != null) {
-            float t = Anim.progress(fx[0], 450);
-            if (t >= 1) clickFx.remove(id);
-            else {
-                Ui.round(g, x, y, w, h, r0, Theme.alpha(0xFFFFFFFF, 0.2f * (1 - Ui.easeOutCubic(t))));
-            }
+            press = 1 - Ui.easeOutCubic(Anim.progress(fx[0], 380));
+            if (press <= 0) clickFx.remove(id);
         }
-        String s = Ui.clip(font, label, w - 6);
-        Ui.text(g, font, s, x + (w - font.width(s)) / 2, y + (h - 8) / 2 + 1, text, st == Widgets.Style.PRIMARY);
+        Ui.button(g, x, y, w, h, label, st, hv, press, 0);
         Ui.alpha = old;
         if (enabled) hit(x, y, w, h, () -> { clickFx.put(id, new long[]{System.currentTimeMillis(), mouseX, mouseY}); Widgets.clickSound(); r.run(); });
         return hov;
@@ -1722,12 +1815,7 @@ public final class NightScreen extends NmScreen {
         boolean hov = hot(x, y, w, h);
         float hv = anim("c:" + id, hov ? 1 : 0);
         float sv = anim("cs:" + id, selected ? 1 : 0);
-        Ui.card(g, x, y, w, h, h / 2, Theme.lerp(Theme.CARD, Theme.CARD_HI, hv), Theme.lerp(Theme.BORDER, Theme.BORDER_HI, hv));
-        if (sv > 0.01f) {
-            Ui.shadow(g, x, y, w, h, 3, Theme.alpha(Theme.ACCENT, 0.3f * sv));
-            Ui.round(g, x, y, w, h, h / 2, Theme.alpha(Theme.ACCENT, sv));
-        }
-        Ui.text(g, font, label, x + (w - font.width(label)) / 2, y + (h - 8) / 2 + 1, Theme.lerp(Theme.lerp(Theme.MUTED, Theme.TEXT, hv), 0xFFFFFFFF, sv), false);
+        Ui.button(g, x, y, w, h, label, Widgets.Style.CHIP, hv, 0, sv);
         hit(x, y, w, h, () -> { Widgets.clickSound(); r.run(); });
     }
 
@@ -1753,56 +1841,95 @@ public final class NightScreen extends NmScreen {
     // ------------------------------------------------------------------ rendering
 
     @Override
-    protected void drawBack(Gfx g, int mx, int my, float pt) {
-        long now = System.nanoTime();
-        dt = Math.min(0.1f, (now - lastFrame) / 1e9f);
-        lastFrame = now;
-        float open = openFade();
-        NmConfig c = NmConfig.get();
-        if (minecraft.level != null && c.menuBlur) blur(g, pt);
-        g.fillGradient(0, 0, width, height, Theme.alpha(0xC8080A12, open), Theme.alpha(0xE00C1020, open));
-        particles.tick(dt, width, height, mx, my, Anim.enabled() ? Anim.speed() : 0.25f);
-        Ui.alpha = open;
-        if (c.starfield) particles.renderStars(g, width, height, 1f);
-        particles.renderAurora(g, width, height, 1f);
-        if (c.particles) particles.render(g, width, height, 1f);
-        Ui.alpha = 1f;
-    }
+    protected void drawBack(Gfx g, int mx, int my, float pt) {}
 
     private float openFade() {
         if (closingAt != 0) return 1 - Ui.easeOutCubic(Anim.progress(closingAt, 200));
         return Ui.easeOutCubic(Anim.progress(opened, 260));
     }
 
+    /**
+     * Every frame the page is laid out twice: first silently, which only collects the panes of glass and moves
+     * the animations; then, on top of the finished glass, text and icons are drawn.
+     */
     @Override
     protected void drawScreen(Gfx g, int mx, int my, float pt) {
+        long now = System.nanoTime();
+        dt = Math.min(0.1f, (now - lastFrame) / 1e9f);
+        lastFrame = now;
         if (closingAt != 0 && Anim.progress(closingAt, 200) >= 1f) { finishClose(); return; }
+        // the photo of the world needs a frame or two to arrive
+        if (!glass.hasBackdrop() && System.currentTimeMillis() - created < 700) { opened = System.currentTimeMillis(); return; }
         mouseX = mx;
         mouseY = my;
         if (ticks % 20 == 0) litTab = Library.litematicaTab();
         lastHits.clear();
         lastHits.addAll(hits);
+        NmConfig c = NmConfig.get();
+        particles.tick(dt, width, height, mx, my, Anim.enabled() ? Anim.speed() : 0.25f);
+        lightX = Float.isNaN(lightX) ? mx : Ui.approach(lightX, mx, 7, dt);
+        lightY = Float.isNaN(lightX) ? my : Ui.approach(lightY, my, 7, dt);
+        Ui.frame();
+        float fade = openFade();
+        float k = Math.min((float) minecraft.getWindow().getWidth() / width, new int[]{640, 960, 1280}[c.glassDetail] / (float) width);
+        int gw = Math.max(1, Math.round(width * k)), gh = Math.max(1, Math.round(height * k));
+        Ui.glass = glass;
+        try {
+            Gfx.silent = true;
+            Gfx.reset();
+            glass.begin(gw, gh, k);
+            try { layout(g, mx, my, pt, fade); } finally { Gfx.silent = false; }
+            long t0 = System.nanoTime();
+            boolean fresh = glass.render((now - glassStart) / 1e9f * Anim.speed(), Math.round(lightX), Math.round(lightY), 1, c.glassDim, c.glassBend, Theme.ACCENT & 0xFFFFFF, !Anim.enabled());
+            if (live == null || live.w != gw || live.h != gh) {
+                if (live != null) live.close();
+                live = new Tex.Live(MC.id("ui/glass"), gw, gh, true);
+                swiz = new int[gw * gh];
+                fresh = true;
+            }
+            if (fresh) {
+                int[] src = glass.out, dst = swiz;
+                java.util.stream.IntStream.range(0, gh).parallel().forEach(y -> { for (int i = y * gw, n = i + gw; i < n; i++) { int p = src[i]; dst[i] = p & 0xFF00FF00 | (p & 255) << 16 | p >> 16 & 255; } });
+                live.upload(dst);
+                glassMs += ((System.nanoTime() - t0) / 1e6 - glassMs) * 0.05;
+            }
+            Ui.glassTex = live;
+            Gfx.reset();
+            Ui.alpha = 1;
+            g.blit(live.id, 0, 0, 0, 0, width, height, gw, gh, gw, gh, Theme.alpha(0xFFFFFFFF, fade));
+            Ui.alpha = fade;
+            if (c.starfield) particles.renderStars(g, width, height, 0.7f);
+            if (c.particles) particles.render(g, width, height, 0.6f);
+            Ui.alpha = 1;
+            float real = dt;
+            dt = 0; // the first pass moved everything already
+            layout(g, mx, my, pt, fade);
+            dt = real;
+            Ui.alpha = fade;
+            particles.renderFx(g, 1f);
+        } finally {
+            Ui.glass = null;
+            Ui.alpha = 1f;
+        }
+    }
+
+    private final long glassStart = System.nanoTime();
+
+    private void layout(Gfx g, int mx, int my, float pt, float fade) {
         hits.clear();
+        clipStack.clear();
+        tip = null;
         layer = 0;
         clipX0 = 0; clipY0 = 0; clipX1 = width; clipY1 = height;
-        float fade = openFade();
-        float sc = closingAt != 0 ? 1 - 0.03f * (1 - fade) : 0.94f + 0.06f * Ui.easeOutBack(Anim.progress(opened, 380));
+        float sc = closingAt != 0 ? 1 - 0.04f * (1 - fade) : 0.93f + 0.07f * Ui.easeOutBack(Anim.progress(opened, 420));
         g.push();
         g.translate(width / 2f, height / 2f);
         g.scale(sc, sc);
         g.translate(-width / 2f, -height / 2f);
         Ui.alpha = fade;
 
-        // panel
-        Ui.shadow(g, px, py + 4, pw, ph, 18, 0x88000000);
-        Ui.round(g, px, py, pw, ph, 12, Theme.PANEL);
-        // soft accent light falling in from the top
-        pushClip(g, px + SB, py + 1, px + pw, py + ph);
-        int lightW = (int) ((pw - SB) * 0.95f);
-        Ui.glow(g, px + SB + (pw - SB) / 2, py, lightW, Theme.alpha(Theme.ACCENT, 0.17f));
-        popClip(g);
-        renderSidebar(g);
-        Ui.roundOutline(g, px, py, pw, ph, 12, Theme.PANEL_EDGE);
+        Ui.pane(px, py, pw, ph, 22).tint(Theme.PANEL).veil(0);
+        renderDock(g);
         renderTopBar(g);
 
         // content
@@ -1821,7 +1948,7 @@ public final class NightScreen extends NmScreen {
             int ly = l.y - s;
             if (ly < viewTop() - 12 || ly > cy + ch) continue;
             Ui.text(g, font, l.text, cx, ly, Theme.DIM, false);
-            if (l.sub != null) Ui.text(g, font, Ui.clip(font, l.sub, cw - font.width(l.text) - 12), cx + font.width(l.text) + 8, ly, Theme.alpha(Theme.DIM, 0.7f), false);
+            if (l.sub != null) Ui.text(g, font, Ui.clip(font, l.sub, cw - Ui.w(l.text) - 12), cx + Ui.w(l.text) + 8, ly, Theme.alpha(Theme.DIM, 0.7f), false);
         }
         switch (page) {
             case HOME -> renderHome(g, s);
@@ -1839,20 +1966,31 @@ public final class NightScreen extends NmScreen {
         Ui.alpha = old;
         popClip(g);
         pushClip(g, cx - 8, viewTop(), cx + cw + 8, cy + ch);
-        drawContent(g, mx, my, pt);
+        boolean reach = topLayer() == 0 && closingAt == 0 && my >= viewTop() && my < cy + ch;
+        drawContent(g, reach ? mx : -999, reach ? my : -999, pt);
         popClip(g);
         renderScrollbar(g);
 
         // overlays
         g.layer();
+        renderDockLabel(g);
+        if (tip != null && topLayer() == 0) renderTip(g, tip, mx, my);
         Toasts.render(g, font, px + pw - 12, py + ph - 10, 260);
         if (menu != null) { g.layer(); renderMenu(g); }
         if (viewer != null) { g.layer(); inViewerOnly = true; renderViewer(g); inViewerOnly = false; }
         if (modal != null) { g.layer(); renderModal(g, mx, my, pt); }
         g.pop();
-        Ui.alpha = fade;
-        particles.renderFx(g, 1f);
-        Ui.alpha = 1f;
+    }
+
+    private void renderTip(Gfx g, String s, int mx, int my) {
+        List<String> lines = Ui.wrap(s, 210, 5);
+        int w = 0;
+        for (String l : lines) w = Math.max(w, Ui.w(l));
+        w += 20;
+        int h = lines.size() * 10 + 10;
+        int x = Math.max(4, Math.min(width - w - 4, mx + 10)), y = my + 14 + h > height - 4 ? my - h - 6 : my + 14;
+        Ui.sheet(g, x, y, w, h, 11);
+        for (int i = 0; i < lines.size(); i++) Ui.text(g, font, lines.get(i), x + 10, y + 6 + i * 10, Theme.TEXT, false);
     }
 
     private void renderScrollbar(Gfx g) {
@@ -1863,7 +2001,7 @@ public final class NightScreen extends NmScreen {
         int ty = top + (int) ((h - th) * (scroll / max));
         boolean hov = mouseX >= cx + cw + 2 && mouseX < cx + cw + 12 && mouseY >= top && mouseY < top + h;
         float hv = anim("scrollbar", hov ? 1 : 0);
-        Ui.round(g, cx + cw + 6, ty, 3 + Math.round(hv), th, 2, Theme.alpha(Theme.lerp(0xFF3A4258, Theme.ACCENT, hv), 0.9f));
+        Ui.round(g, cx + cw + 6, ty, 3 + Math.round(hv), th, 2, Theme.lerp(0x50FFFFFF, Theme.ACCENT2, hv));
     }
 
     private List<Page> groupPages(int gi) {
@@ -1872,173 +2010,130 @@ public final class NightScreen extends NmScreen {
         return items;
     }
 
-    private void renderSidebar(Gfx g) {
-        Ui.round(g, px, py, SB, ph, 12, Theme.SIDEBAR);
-        Ui.rect(g, px + SB - 12, py, 12, ph, Theme.SIDEBAR);
-        Ui.rect(g, px + SB, py + 10, 1, ph - 20, 0x26FFFFFF);
-        // logo
-        Ui.moon(g, px + 20, py + 21, 7, Theme.SIDEBAR);
-        Ui.gradientText(g, font, "NIGHTMATICA", px + 33, py + 14, Theme.brighten(Theme.ACCENT, 0.25f), Theme.ACCENT2, true);
-        Ui.text(g, font, "schematics · " + (Nightmatica.VERSION.startsWith("V") ? "" : "V") + Nightmatica.VERSION, px + 33, py + 24, Theme.DIM, false);
+    /** A weight on a spring: glides to its target and settles. */
+    private float spring(float[] v, float target, float stiff, float damp) {
+        if (v[0] < 0 || !Anim.enabled()) { v[0] = target; v[1] = 0; }
+        float d = Math.min(0.05f, dt * Anim.speed()) / 5;
+        for (int i = 0; i < 5; i++) { v[1] += ((target - v[0]) * stiff - v[1] * damp) * d; v[0] += v[1] * d; }
+        return v[0];
+    }
 
-        // pass 1: group headers, hover backgrounds, selected item position
-        int count = 0;
-        for (int gi = 0; gi < GROUPS.length; gi++) count += groupPages(gi).size();
-        // rows move closer together when the window is low, so the list never runs into the footer
-        int space = ph - 44 - 66 - GROUPS.length * 25;
-        int rowH = Math.max(15, Math.min(22, space / Math.max(1, count)));
-        int ty = (rowH - 10) / 2;
-        int y = py + 44;
-        int selY = -1;
-        int[] groupTop = new int[GROUPS.length];
-        for (int gi = 0; gi < GROUPS.length; gi++) {
-            final int gIdx = gi;
-            boolean hh = hot(px + 6, y, SB - 12, 14);
-            float hv = anim("grp" + gi, hh ? 1 : 0);
-            Ui.text(g, font, GROUPS[gi], px + 14, y + 3, Theme.lerp(Theme.DIM, Theme.MUTED, hv), false);
-            groupAnim[gi] = Anim.enabled() ? Ui.approach(groupAnim[gi], groupOpen[gi] ? 1 : 0, 14f, dt) : (groupOpen[gi] ? 1 : 0);
-            float ga = groupAnim[gi];
-            g.push();
-            g.translate(px + SB - 18, y + 7);
-            g.rotate((float) Math.toRadians(-90 * (1 - ga)));
-            Ui.text(g, font, "⌄", -3, -6, Theme.lerp(Theme.DIM, Theme.TEXT, hv), false);
-            g.pop();
-            hit(px + 6, y, SB - 12, 14, () -> { Widgets.clickSound(); groupOpen[gIdx] = !groupOpen[gIdx]; });
-            y += 17;
-            groupTop[gi] = y;
-            List<Page> items = groupPages(gi);
-            int fullH = items.size() * rowH;
-            int h = Math.round(fullH * ga);
-            if (h > 1) {
-                pushClip(g, px, y, px + SB, y + h);
-                float old = Ui.alpha;
-                Ui.alpha *= ga;
-                int iy = y - (fullH - h);
-                for (Page p : items) {
-                    if (p == page) selY = iy;
-                    boolean ih = hot(px + 8, iy, SB - 16, rowH - 2);
-                    float iv = anim("nav" + p.ordinal(), ih ? 1 : 0);
-                    if (p != page && iv > 0.01f) Ui.round(g, px + 8, iy, SB - 16, rowH - 2, 6, Theme.alpha(Theme.CARD_HI, iv * 0.8f));
-                    iy += rowH;
-                }
-                Ui.alpha = old;
-                popClip(g);
+    private Page dockHover;
+    private float dockHoverY;
+
+    /** Column of round icons left of the page. */
+    private void renderDock(Gfx g) {
+        List<Page> a = groupPages(0), b = groupPages(1);
+        int n = a.size() + b.size();
+        float pitch = Math.min(32, (ph - 20f) / (n + 0.4f)), gap = pitch * 0.4f, h = n * pitch + gap + 10, top = (height - h) / 2f;
+        float in = Ui.easeOutCubic(Anim.progress(opened, 420));
+        float x = dockX - (1 - in) * 18;
+        Ui.pane(x, top, DOCK, h, DOCK / 2f).tint(Theme.PANEL).veil(0);
+        float size = Math.min(26, pitch - 1), y = top + 5;
+        List<Page> all = new ArrayList<>(a);
+        all.addAll(b);
+        float sel = -1;
+        for (int i = 0; i < n; i++) if (all.get(i) == page) sel = y + i * pitch + (i >= a.size() ? gap : 0) + pitch / 2;
+        if (sel >= 0) {
+            float d1 = spring(dropA, sel - top, 260, 21) + top, d2 = spring(dropB, sel - top, 120, 17) + top, mid = x + DOCK / 2f, s2 = size * 0.8f;
+            int tint = Theme.alpha(Theme.lerp(Theme.ACCENT, Theme.ACCENT2, 0.2f), 0.72f);
+            Ui.pane(mid - size / 2, d1 - size / 2, size, size, size / 2).tint(tint).glow(0.12f).shadow(0).group(1);
+            Ui.pane(mid - s2 / 2, d2 - s2 / 2, s2, s2, s2 / 2).tint(tint).shadow(0).group(1);
+        }
+        if (!Gfx.silent) Ui.rect(g, Math.round(x) + 11, Math.round(y + a.size() * pitch + gap / 2), DOCK - 22, 1, 0x38FFFFFF);
+        dockHover = null;
+        for (int i = 0; i < n; i++) {
+            Page p = all.get(i);
+            float iy = y + i * pitch + (i >= a.size() ? gap : 0), mid = iy + pitch / 2;
+            boolean hov = hot(dockX, Math.round(iy), DOCK, Math.round(pitch));
+            float hv = anim("nav" + p.ordinal(), hov ? 1 : 0), on = anim("navOn" + p.ordinal(), p == page ? 1 : 0);
+            float pop = p == page ? (float) Math.sin(Math.PI * Anim.progress(pageAt, 380)) * 2.5f : 0;
+            Ui.icon(g, p.icon, x + DOCK / 2f, mid, size * 0.56f + hv * 1.8f + pop, Theme.lerp(Theme.MUTED, 0xFFFFFFFF, Math.max(hv, on)), 0);
+            if (hov) { dockHover = p; dockHoverY = mid; }
+            if (p == Page.JOBS && !JobManager.active().isEmpty()) {
+                float pulse = 0.7f + 0.3f * (float) Math.sin(System.currentTimeMillis() / 250.0);
+                Ui.circle(g, Math.round(x + DOCK / 2f + size * 0.34f), Math.round(mid - size * 0.3f), 3, Theme.alpha(Theme.WARN, pulse));
             }
-            y += h + 8;
+            hit(dockX, Math.round(iy), DOCK, Math.round(pitch), () -> { Widgets.clickSound(); go(p); });
         }
-        // sliding selection indicator
-        if (selY >= 0) {
-            if (indicatorY < 0 || !Anim.enabled()) indicatorY = selY;
-            indicatorY = Ui.approach(indicatorY, selY, 16f, dt);
-            int iy = Math.round(indicatorY);
-            Ui.shadow(g, px + 8, iy, SB - 16, rowH - 2, 5, Theme.alpha(Theme.ACCENT, 0.35f));
-            Ui.roundGradient(g, px + 8, iy, SB - 16, rowH - 2, 6, Theme.ACCENT, Theme.lerp(Theme.ACCENT, Theme.ACCENT2, 0.45f));
-        }
-        // pass 2: item labels on top of the indicator
-        for (int gi = 0; gi < GROUPS.length; gi++) {
-            List<Page> items = groupPages(gi);
-            int fullH = items.size() * rowH;
-            float ga = groupAnim[gi];
-            int h = Math.round(fullH * ga);
-            if (h <= 1) continue;
-            int gy = groupTop[gi];
-            pushClip(g, px, gy, px + SB, gy + h);
-            float old = Ui.alpha;
-            Ui.alpha *= ga;
-            int iy = gy - (fullH - h);
-            int idx0 = gi * 8;
-            for (Page p : items) {
-                boolean sel = p == page;
-                float iv = anims.getOrDefault("nav" + p.ordinal(), 0f);
-                int tc = sel ? 0xFFFFFFFF : Theme.lerp(Theme.MUTED, Theme.TEXT, iv);
-                float in = Ui.easeOutCubic(Anim.progress(opened + 60 + (idx0++) * 35L, 380));
-                float oldA = Ui.alpha;
-                Ui.alpha *= in;
-                int sx0 = (int) ((1 - in) * -14);
-                if (sel) {
-                    float bt = Anim.progress(pageAt, 420);
-                    float bs = 1 + 0.45f * (float) Math.sin(Math.PI * bt) * (1 - bt);
-                    Ui.textScaled(g, font, p.icon, px + 18 + sx0 + (int) (font.width(p.icon) * (1 - bs) / 2), iy + ty + (int) (4 * (1 - bs)), bs, 0xFFFFFFFF, false);
-                } else {
-                    Ui.text(g, font, p.icon, px + 18 + sx0, iy + ty, Theme.lerp(Theme.DIM, Theme.ACCENT2, iv), false);
-                }
-                Ui.text(g, font, p.label, px + 34 + sx0 + Math.round(iv * 2), iy + ty, tc, sel);
-                Ui.alpha = oldA;
-                if (p == Page.JOBS) {
-                    int n = JobManager.active().size();
-                    if (n > 0) {
-                        String ns = String.valueOf(n);
-                        int bw = Math.max(12, font.width(ns) + 6);
-                        float pulse = 0.75f + 0.25f * (float) Math.sin(System.currentTimeMillis() / 250.0);
-                        Ui.round(g, px + SB - 16 - bw, iy + ty - 2, bw, 12, 6, Theme.alpha(sel ? 0xFFFFFFFF : Theme.WARN, pulse));
-                        Ui.text(g, font, ns, px + SB - 16 - bw + (bw - font.width(ns)) / 2, iy + ty, 0xFF10131B, false);
-                    }
-                }
-                if (ga > 0.5f) hit(px + 8, iy, SB - 16, rowH - 2, () -> { Widgets.clickSound(); go(p); });
-                iy += rowH;
-            }
-            Ui.alpha = old;
-            popClip(g);
-        }
-        // folder shortcut
-        int fy = py + ph - 62;
-        ibtn(g, "sideFolder", px + 8, fy, SB - 16, 20, "☰  Open folder", Widgets.Style.FLAT, true, () -> Actions.openFolder(Nightmatica.schematicsDir()));
-        Ui.rect(g, px + 10, fy + 25, SB - 20, 1, 0x20FFFFFF);
-        // profile footer
-        int by = py + ph - 31;
-        if (minecraft.player != null) {
-            Ui.round(g, px + 11, by - 1, 22, 22, 5, 0xFF0C0F16);
-            g.face(minecraft.player, px + 13, by + 1, 18);
-        }
-        String nm = minecraft.player != null ? minecraft.player.getName().getString() : "Player";
-        Ui.text(g, font, Ui.clip(font, nm, SB - 70), px + 38, by + 1, Theme.TEXT, false);
-        Ui.text(g, font, Ui.clip(font, "MC " + MC.version(), SB - 72), px + 38, by + 11, Theme.DIM, false);
-        boolean mon = MenuMusic.playing();
-        ibtn(g, "sideMusic", px + SB - 30, by, 20, 20, mon ? "♫" : "♪", Widgets.Style.ICON, true, () -> {
-            NmConfig c = NmConfig.get();
-            c.music = !c.music;
-            NmConfig.save();
-            MenuMusic.restart();
-            Toasts.push(c.music ? "Music on" : "Music off", Theme.ACCENT2);
-            if (page == Page.AUDIO) refresh();
-        });
-        if (mon) {
-            float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 300.0);
-            Ui.circle(g, px + SB - 13, by + 3, 2, Theme.alpha(Theme.ACCENT2, pulse));
-        }
+    }
+
+    /** Name of the page under the mouse, in a bubble that slides out of the dock. */
+    private void renderDockLabel(Gfx g) {
+        Page p = dockHover;
+        float v = anim("dockLabel", p == null || p == page ? 0 : 1);
+        if (p == null || p == page || v < 0.03f) return;
+        float old = Ui.alpha;
+        Ui.alpha *= v;
+        int w = Ui.w(p.label) + 22, x = dockX + DOCK + 4 - Math.round(6 * (1 - v)), y = Math.round(dockHoverY) - 10;
+        Ui.sheet(g, x, y, w, 20, 10);
+        Ui.text(g, font, p.label, x + 11, y + 6, Theme.TEXT, false);
+        Ui.alpha = old;
     }
 
     private void renderTopBar(Gfx g) {
         int y = py + 11;
-        ibtn(g, "back", cx - 2, y, 20, 20, "←", Widgets.Style.ICON, !BACK.isEmpty(), this::back);
-        ibtn(g, "fwd", cx + 20, y, 20, 20, "→", Widgets.Style.ICON, !FORWARD.isEmpty(), this::forward);
         float pa = Ui.easeOutCubic(Anim.progress(pageAt, 280));
         float old = Ui.alpha;
         Ui.alpha *= pa;
-        Ui.textScaled(g, font, page.label, cx + 50 + (int) ((1 - pa) * 8), y + 4, 1.5f, Theme.TEXT, false);
-        float ul = Ui.easeOutCubic(Anim.progress(pageAt + 80, 500));
-        int ulw = (int) (font.width(page.label) * 1.5f * ul);
-        if (ulw > 2) Ui.roundGradient(g, cx + 50, y + 19, ulw, 2, 1, Theme.ACCENT, Theme.ACCENT2);
-        Ui.alpha = old;
-        int x = px + pw - 40;
+        int slide = (int) ((1 - pa) * 8);
+        Ui.icon(g, page.icon, cx + 9 + slide, y + 11, 17, Theme.lerp(Theme.ACCENT2, 0xFFFFFFFF, 0.25f), 0);
+        Ui.textScaled(g, font, page.label, cx + 24 + slide, y + 1, 1.4f, Theme.TEXT, true);
+        int right = px + pw - 38;
+        ibtn(g, "close", right, y, 22, 22, "✕", Widgets.Style.GHOST, true, this::onClose);
+        right -= 26;
+        ibtn(g, "find", right, y, 22, 22, "⌕", Widgets.Style.GHOST, true, this::openQuick);
+        right -= musicW + 4;
+        renderMusic(g, right, y, musicW, 22);
+        right -= 6;
+        int room = (isLib(page) ? px + pw - 62 - musicW - 156 : right) - cx - 30;
         if (isLib(page)) {
+            searchField.moveBox(px + pw - 62 - musicW - 156 - 4, py + 12);
             drawWidget(searchField, g, mouseX, mouseY, 0);
         } else {
             boolean sp = minecraft.getSingleplayerServer() != null;
+            int x = right;
             x = statusChip(g, x, y + 6, sp ? "Singleplayer" : "Server", sp ? Theme.GOOD : Theme.ACCENT2);
             if (!sp) x = statusChip(g, x, y + 6, Cmd.isOp() ? "OP" : "no OP", Cmd.isOp() ? Theme.GOOD : Theme.WARN);
-            if (!sp && Cmd.worldEdit()) statusChip(g, x, y + 6, Cmd.fawe() ? "FAWE" : "WorldEdit", Theme.ACCENT);
+            if (!sp && Cmd.worldEdit()) x = statusChip(g, x, y + 6, Cmd.fawe() ? "FAWE" : "WorldEdit", Theme.ACCENT2);
+            room = x - cx - 30;
         }
-        ibtn(g, "close", px + pw - 32, y, 20, 20, "✕", Widgets.Style.ICON, true, this::onClose);
-        Ui.rect(g, cx - 2, py + 38, cw + 4, 1, 0x18FFFFFF);
+        Ui.text(g, font, Ui.clip(font, page.sub, room), cx + 24 + slide, y + 14, Theme.DIM, false);
+        Ui.alpha = old;
+    }
+
+    /** What is playing, with moving bars; click to pause, arrow for the next track. */
+    private void renderMusic(Gfx g, int x, int y, int w, int h) {
+        boolean on = MenuMusic.playing();
+        Runnable flip = () -> {
+            NmConfig c = NmConfig.get();
+            c.music = !c.music;
+            NmConfig.save();
+            MenuMusic.restart();
+            if (page == Page.AUDIO) refresh();
+        };
+        if (w < 60) { ibtn(g, "music", x, y, w, h, "♫", Widgets.Style.GHOST, true, flip); return; }
+        float hv = anim("music", hot(x, y, w - 20, h) ? 1 : 0);
+        Ui.pane(x, y, w, h, h / 2f).tint(Theme.lerp(0x14FFFFFF, 0x30FFFFFF, hv)).shadow(0.3f);
+        long t = System.currentTimeMillis();
+        for (int i = 0; i < 4; i++) {
+            float v = anim("mq" + i, on ? 0.3f + 0.7f * (float) Math.abs(Math.sin(t / (430.0 - i * 60) + i * 1.3)) : 0.2f);
+            int bh = Math.max(2, Math.round(9 * v));
+            Ui.rect(g, x + 10 + i * 3, y + 16 - bh, 2, bh, Theme.lerp(Theme.ACCENT2, 0xFFFFFFFF, 0.3f));
+        }
+        Ui.text(g, font, Ui.clip(font, on ? MenuMusic.nowPlaying() : "Music off", w - 50), x + 26, y + 7, Theme.MUTED, false);
+        hit(x, y, w - 20, h, () -> { Widgets.clickSound(); flip.run(); });
+        float nv = anim("musicNext", hot(x + w - 20, y, 20, h) ? 1 : 0);
+        Ui.icon(g, '⏭', x + w - 13, y + h / 2f, 9 + nv, Theme.lerp(Theme.DIM, 0xFFFFFFFF, nv), 0);
+        hit(x + w - 20, y, 20, h, () -> { Widgets.clickSound(); MenuMusic.skip(); });
     }
 
     private int statusChip(Gfx g, int right, int y, String s, int color) {
-        int w = font.width(s) + 12;
+        int w = Ui.w(s) + 22;
         int x = right - w;
-        Ui.round(g, x, y - 2, w, 13, 6, Theme.alpha(color, 0.14f));
-        Ui.roundOutline(g, x, y - 2, w, 13, 6, Theme.alpha(color, 0.5f));
-        Ui.text(g, font, s, x + 6, y + 1, color, false);
+        Ui.round(g, x, y - 3, w, 15, 7, 0x60080C1C);
+        Ui.circle(g, x + 9, y + 4, 2, color);
+        Ui.text(g, font, s, x + 15, y + 1, Theme.TEXT, false);
         return x - 4;
     }
 
@@ -2046,9 +2141,9 @@ public final class NightScreen extends NmScreen {
         CtxMenu m = menu;
         layer = 1;
         int w = 0;
-        for (String s : m.items) if (s != null) w = Math.max(w, font.width(s));
+        for (String s : m.items) if (s != null) w = Math.max(w, Ui.w(s));
         w += 24;
-        int h = 6;
+        int h = 10;
         for (String s : m.items) h += s == null ? 7 : 16;
         int x = Math.min(m.x, width - w - 6), y = Math.min(m.y, height - h - 6);
         float a = Ui.easeOutCubic(Anim.progress(m.at, 160));
@@ -2059,14 +2154,15 @@ public final class NightScreen extends NmScreen {
         g.scale(0.92f + 0.08f * a, 0.92f + 0.08f * a);
         g.translate(-x, -y);
         Ui.shadow(g, x, y + 2, w, h, 8, 0x77000000);
-        Ui.card(g, x, y, w, h, 8, 0xFA1C2130, Theme.BORDER_HI);
-        int iy = y + 3;
+        Ui.sheet(g, x, y, w, h, 14);
+        int iy = y + 5;
         for (int i = 0; i < m.items.size(); i++) {
             String s = m.items.get(i);
             if (s == null) { Ui.rect(g, x + 8, iy + 3, w - 16, 1, 0x20FFFFFF); iy += 7; continue; }
             boolean hov = hot(x + 3, iy, w - 6, 16);
             float hv = anim("menu" + i + s, hov ? 1 : 0);
-            if (hv > 0.01f) Ui.round(g, x + 3, iy, w - 6, 16, 5, Theme.alpha(Theme.ACCENT, 0.85f * hv));
+            if (hv > 0.01f) Ui.pane(x + 4, iy, w - 8, 16, 8).tint(Theme.alpha(Theme.ACCENT, 0.8f * hv)).shadow(0).bend(0.5f * hv).edge(0x01FFFFFF);
+            if (hv > 0.01f) Ui.round(g, x + 4, iy, w - 8, 16, 8, Theme.alpha(0x20FFFFFF, hv));
             int c = m.colors.get(i);
             Ui.text(g, font, s, x + 12, iy + 4, Theme.lerp(c, 0xFFFFFFFF, hv), false);
             Runnable r = m.actions.get(i);
@@ -2084,25 +2180,22 @@ public final class NightScreen extends NmScreen {
         float a = Ui.easeOutCubic(Anim.progress(m.at, 220));
         float old = Ui.alpha;
         Ui.alpha *= a;
-        Ui.round(g, px, py, pw, ph, 12, 0x99070910);
+        Ui.pane(px, py, pw, ph, 22).tint(0xA0060814).veil(0).bend(0.3f);
+        Ui.cover(g, px, py, pw, ph, 22);
+        if (m.find != null) { renderPicker(g, m, mx, my, pt); Ui.alpha = old; layer = 0; return; }
         int w = Math.min(300, pw - 40);
-        List<net.minecraft.util.FormattedCharSequence> lines = font.split(Component.literal(m.body == null ? "" : m.body), w - 32);
-        int h = 44 + lines.size() * 10 + (m.field != null ? 30 : 0) + 34;
+        List<String> lines = Ui.wrap(m.body == null ? "" : m.body, w - 36, 6);
+        int h = 44 + lines.size() * 10 + (m.field != null ? 30 : 0) + 38;
         int x = px + (pw - w) / 2, y = py + (ph - h) / 2;
         float sc = 0.9f + 0.1f * Ui.easeOutBack(Anim.progress(m.at, 300));
         g.push();
         g.translate(x + w / 2f, y + h / 2f);
         g.scale(sc, sc);
         g.translate(-(x + w / 2f), -(y + h / 2f));
-        Ui.shadow(g, x, y + 4, w, h, 14, 0x99000000);
-        Ui.card(g, x, y, w, h, 12, 0xFC1B202C, Theme.BORDER_HI);
-        Ui.textScaled(g, font, m.title, x + 16, y + 14, 1.25f, Theme.TEXT, false);
+        Ui.pane(x, y, w, h, 20).tint(0x26FFFFFF).edge(0x40FFFFFF);
+        Ui.textScaled(g, font, Ui.clip(font, m.title, (int) ((w - 36) / 1.3f)), x + 18, y + 15, 1.25f, Theme.TEXT, false);
         int ty = y + 34;
-        for (var l : lines) {
-            int c = Ui.a(Theme.MUTED);
-            if ((c >>> 24) > 8) g.drawString(font, l, x + 16, ty, c, false);
-            ty += 10;
-        }
+        for (String l : lines) { Ui.text(g, font, l, x + 18, ty, Theme.MUTED, false); ty += 10; }
         if (m.field != null) {
             m.field.moveBox(x + 16, ty + 4);
             drawWidget(m.field, g, mx, my, pt);
@@ -2110,10 +2203,10 @@ public final class NightScreen extends NmScreen {
         int bx = x + w - 16;
         for (int i = m.labels.size() - 1; i >= 0; i--) {
             String lbl = m.labels.get(i);
-            int bw = Math.max(70, font.width(lbl) + 20);
+            int bw = Math.max(70, Ui.w(lbl) + 20);
             bx -= bw;
             Runnable r = m.actions.get(i);
-            ibtn(g, "modal" + i, bx, y + h - 30, bw, 20, lbl, m.styles.get(i), true, () -> { closeModal(); if (r != null) r.run(); });
+            ibtn(g, "modal" + i, bx, y + h - 34, bw, 20, lbl, m.styles.get(i), true, () -> { closeModal(); if (r != null) r.run(); });
             bx -= 6;
         }
         g.pop();
@@ -2121,7 +2214,94 @@ public final class NightScreen extends NmScreen {
         layer = 0;
     }
 
+    // ------------------------------------------------------------------ quick search
+
+    private void openPicker(String title, String hint, java.util.function.Function<String, List<Pick>> find) {
+        Modal m = new Modal();
+        m.title = title;
+        m.find = find;
+        m.found = find.apply("");
+        m.field = new Widgets.Field(0, 0, Math.min(340, pw - 60), 24, hint, "", "⌕", s -> { m.found = find.apply(s.toLowerCase(Locale.ROOT).trim()); m.sel = m.at0 = 0; });
+        openModal(m);
+    }
+
+    /** Ctrl+K: pages, actions, schematics and areas in one list. */
+    private void openQuick() {
+        List<Pick> all = new ArrayList<>();
+        for (Page p : Page.values()) if (p != Page.LITEMATICA || litTab) all.add(new Pick(p.icon, p.label, "Page · " + p.sub, () -> go(p)));
+        NmConfig c = NmConfig.get();
+        if (Actions.placement != null) {
+            all.add(new Pick('☾', "Paste " + Actions.placement.name, "Action", () -> { if (Actions.paste(null) != null) go(Page.JOBS); else refresh(); }));
+            all.add(new Pick('⌖', "Move placement to me", "Action", () -> { Actions.placement.origin = minecraft.player.blockPosition(); refresh(); }));
+            all.add(new Pick('⟳', "Rotate placement", "Action", () -> Actions.placement.rotate(Rotation.CLOCKWISE_90)));
+            all.add(new Pick('✔', "Verify placement", "Action", () -> { Actions.verify(); go(Page.JOBS); }));
+            all.add(new Pick('▤', "Count materials", "Action", () -> { loadMaterials(); go(Page.TOOLS); }));
+            all.add(new Pick('✕', "Unload placement", "Action", () -> { Actions.unload(); refresh(); }));
+        }
+        if (UndoStack.size() > 0) all.add(new Pick('↶', "Undo last paste", "Action", () -> { Actions.undo(); refresh(); }));
+        all.add(new Pick('◉', c.ghost ? "Hide ghost blocks" : "Show ghost blocks", "Action", () -> { dev.nightmatica.input.Keys.toggleGhost(); refresh(); }));
+        all.add(new Pick('⌸', "Open schematics folder", "Action", () -> Actions.openFolder(Nightmatica.schematicsDir())));
+        for (Areas.Area a : Areas.here()) all.add(new Pick('⚑', a.name, "Area · " + Fmt.dims(a.sizeX(), a.sizeY(), a.sizeZ()), () -> { Areas.select(a); refresh(); }));
+        for (Library.Source src : Library.Source.values()) for (Library.Entry e : Library.scanCached(src))
+            all.add(new Pick('▣', e.name(), "Load · " + e.format().ext + " · " + src.label, () -> { Actions.load(e.path(), NmConfig.get().loadAtOriginal); go(Page.PLACEMENT); }));
+        openPicker("Quick search", "Pages, actions, schematics, areas...", q -> {
+            if (q.isEmpty()) return all;
+            List<Pick> l = new ArrayList<>();
+            for (Pick p : all) if (matches(q, p.label + " " + p.sub)) l.add(p);
+            l.sort(Comparator.comparingInt(p -> p.label.toLowerCase(Locale.ROOT).startsWith(q) ? 0 : p.label.toLowerCase(Locale.ROOT).contains(q) ? 1 : 2));
+            return l;
+        });
+    }
+
+    private static final int PICK_H = 22;
+    private int pickRows() { return Math.max(3, Math.min(9, (ph - 110) / PICK_H)); }
+
+    private void renderPicker(Gfx g, Modal m, int mx, int my, float pt) {
+        int w = Math.min(364, pw - 36), rows = pickRows(), h = 62 + rows * PICK_H + 20;
+        int x = px + (pw - w) / 2, y = py + (ph - h) / 2 - Math.round(8 * (1 - Ui.easeOutCubic(Anim.progress(m.at, 260))));
+        Ui.pane(x, y, w, h, 20).tint(0x22FFFFFF).edge(0x40FFFFFF);
+        Ui.text(g, font, Ui.clip(font, m.title, w - 30), x + 15, y + 12, Theme.TEXT, false);
+        m.field.moveBox(x + (w - Math.min(340, pw - 60)) / 2, y + 26);
+        drawWidget(m.field, g, mx, my, pt);
+        m.sel = Math.max(0, Math.min(m.found.size() - 1, m.sel));
+        if (m.sel < m.at0) m.at0 = m.sel;
+        if (m.sel >= m.at0 + rows) m.at0 = m.sel - rows + 1;
+        m.at0 = Math.max(0, Math.min(Math.max(0, m.found.size() - rows), m.at0));
+        int iy = y + 56;
+        if (m.found.isEmpty()) Ui.textCentered(g, font, "Nothing found", x + w / 2, iy + rows * PICK_H / 2 - 4, Theme.MUTED);
+        for (int i = m.at0; i < Math.min(m.found.size(), m.at0 + rows); i++, iy += PICK_H) {
+            Pick p = m.found.get(i);
+            final int fi = i;
+            boolean hov = hot(x + 8, iy, w - 16, PICK_H - 1);
+            float v = anim("pick" + (i - m.at0), m.sel == i ? 1 : hov ? 0.5f : 0);
+            if (v > 0.01f) Ui.pane(x + 9, iy, w - 18, PICK_H - 1, 10).tint(Theme.alpha(Theme.ACCENT, 0.6f * v)).shadow(0);
+            Ui.icon(g, p.icon, x + 22, iy + 10.5f, 11 + v, Theme.lerp(Theme.MUTED, 0xFFFFFFFF, v), 0);
+            String sub = Ui.clip(font, p.sub, w / 3);
+            Ui.text(g, font, sub, x + w - 18 - Ui.w(sub), iy + 7, Theme.DIM, false);
+            Ui.text(g, font, Ui.clip(font, p.label, w - 66 - Ui.w(sub)), x + 34, iy + 7, Theme.TEXT, false);
+            hit(x + 8, iy, w - 16, PICK_H - 1, () -> { Widgets.clickSound(); m.sel = fi; runPick(m); });
+        }
+        Ui.text(g, font, Ui.clip(font, "Enter picks · arrows move · Esc closes", w - 30), x + 15, y + h - 15, Theme.DIM, false);
+    }
+
+    private void runPick(Modal m) {
+        if (m.sel < 0 || m.sel >= m.found.size()) return;
+        Pick p = m.found.get(m.sel);
+        closeModal();
+        p.run.run();
+    }
+
     // ------------------------------------------------------------------ input
+
+    /** Text box in which the mouse is held down. */
+    private Widgets.Field typing;
+
+    private boolean clickText(Widgets.Field f, double mx, double my, int button) {
+        boolean used = click(f, mx, my, button);
+        f.caret(mx, false);
+        typing = f;
+        return used;
+    }
 
     private int topLayer() { return modal != null || viewer != null ? 2 : menu != null ? 1 : 0; }
 
@@ -2132,7 +2312,7 @@ public final class NightScreen extends NmScreen {
         int top = topLayer();
         if (modal != null && modal.field != null && modal.field.isMouseOver(mx, my)) {
             setFocused(modal.field);
-            return click(modal.field, mx, my, button);
+            return clickText(modal.field, mx, my, button);
         }
         boolean right = button == 1;
         for (int i = lastHits.size() - 1; i >= 0; i--) {
@@ -2149,17 +2329,27 @@ public final class NightScreen extends NmScreen {
         if (top == 2) return true;
         if (isLib(page) && searchField.isMouseOver(mx, my)) {
             setFocused(searchField);
-            return click(searchField, mx, my, button);
+            return clickText(searchField, mx, my, button);
         }
         searchField.setFocused(false);
         boolean inContent = mx >= cx - 8 && mx < cx + cw + 8 && my >= viewTop() && my < cy + ch;
-        if (inContent) return baseMouseDown(mx, my, button);
+        if (inContent) {
+            boolean used = baseMouseDown(mx, my, button);
+            if (getFocused() instanceof Widgets.Field f && f.isMouseOver(mx, my)) { f.caret(mx, false); typing = f; }
+            return used;
+        }
         setFocused(null);
         return false;
     }
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (modal != null && modal.find != null) {
+            int rows = pickRows(), max = Math.max(0, modal.found.size() - rows);
+            modal.at0 = Math.max(0, Math.min(max, modal.at0 - (int) Math.signum(sy) * 2));
+            modal.sel = Math.max(modal.at0, Math.min(modal.at0 + rows - 1, modal.sel));
+            return true;
+        }
         if (modal != null || closingAt != 0) return true;
         if (viewer != null) { bigView.zoom(sy); return true; }
         if (menu != null) menu = null;
@@ -2175,6 +2365,11 @@ public final class NightScreen extends NmScreen {
     protected boolean keyDown(int k, int scan, int mods) {
         if (modal != null) {
             if (k == InputConstants.KEY_ESCAPE) { closeModal(); return true; }
+            if (modal.find != null) {
+                if (k == InputConstants.KEY_DOWN) { modal.sel++; return true; }
+                if (k == InputConstants.KEY_UP) { modal.sel--; return true; }
+                if (k == InputConstants.KEY_RETURN || k == InputConstants.KEY_NUMPADENTER) { runPick(modal); return true; }
+            }
             if (k == InputConstants.KEY_RETURN || k == InputConstants.KEY_NUMPADENTER) {
                 Runnable r = modal.actions.isEmpty() ? null : modal.actions.get(0);
                 closeModal();
@@ -2184,6 +2379,7 @@ public final class NightScreen extends NmScreen {
             if (modal.field != null) return key(modal.field, k, scan, mods);
             return true;
         }
+        if (k == InputConstants.KEY_K && (mods & InputConstants.MOD_CONTROL) != 0) { viewer = null; openQuick(); return true; }
         if (viewer != null) {
             if (k == InputConstants.KEY_ESCAPE) { viewer = null; return true; }
             if (k == InputConstants.KEY_R) { bigView.reset(); return true; }
@@ -2223,11 +2419,13 @@ public final class NightScreen extends NmScreen {
     @Override
     protected boolean mouseDrag(double mx, double my, int button, double dx, double dy) {
         if (dragging != null) { dragging.drag(dx, dy); return true; }
+        if (typing != null) { typing.caret(mx, true); return true; }
         return baseMouseDrag(mx, my, button, dx, dy);
     }
 
     @Override
     protected boolean mouseUp(double mx, double my, int button) {
+        typing = null;
         if (dragging != null) { dragging = null; return true; }
         return baseMouseUp(mx, my, button);
     }

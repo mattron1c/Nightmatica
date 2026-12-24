@@ -22,7 +22,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 public final class Keys {
     private Keys() {}
 
-    public static KeyMapping menu, pos1, pos2, save, paste, undo, toggle, placeHere;
+    public static KeyMapping menu, pos1, pos2, save, paste, undo, toggle, placeHere, ghost, layerUp, layerDown;
 
     //#if MC >= 12109
     private static KeyMapping.Category cat;
@@ -42,6 +42,9 @@ public final class Keys {
         undo = key("undo", InputConstants.UNKNOWN.getValue());
         placeHere = key("place_here", InputConstants.UNKNOWN.getValue());
         toggle = key("toggle_render", InputConstants.UNKNOWN.getValue());
+        ghost = key("ghost", InputConstants.UNKNOWN.getValue());
+        layerUp = key("layer_up", InputConstants.UNKNOWN.getValue());
+        layerDown = key("layer_down", InputConstants.UNKNOWN.getValue());
     }
 
     private static KeyMapping key(String id, int code) {
@@ -55,7 +58,7 @@ public final class Keys {
 
     public static void tick(Minecraft mc) {
         if (mc.player == null) return;
-        while (menu.consumeClick()) MC.setScreen(new NightScreen(null));
+        while (menu.consumeClick()) if (!(MC.screen() instanceof NightScreen)) MC.setScreen(new NightScreen(null));
         while (pos1.consumeClick()) lookPos(true);
         while (pos2.consumeClick()) lookPos(false);
         while (save.consumeClick()) Actions.save(null, Actions.chosenFormats());
@@ -67,10 +70,20 @@ public final class Keys {
                 Nightmatica.msg("Placement moved to your feet.");
             }
         }
+        while (ghost.consumeClick()) toggleGhost();
+        while (layerUp.consumeClick()) dev.nightmatica.render.Ghost.moveLayer(1);
+        while (layerDown.consumeClick()) dev.nightmatica.render.Ghost.moveLayer(-1);
         while (toggle.consumeClick()) {
             NmConfig.get().renderSelection = !NmConfig.get().renderSelection;
             NmConfig.save();
         }
+    }
+
+    public static void toggleGhost() {
+        NmConfig c = NmConfig.get();
+        c.ghost = !c.ghost;
+        NmConfig.save();
+        Nightmatica.msg(c.ghost ? Actions.placement == null ? "Ghost blocks on. Load a schematic to see them." : "Ghost blocks on." : "Ghost blocks off.");
     }
 
     /** Long-range pick (default 512 blocks, loaded chunks only). */

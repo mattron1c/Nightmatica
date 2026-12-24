@@ -20,6 +20,8 @@ import dev.nightmatica.io.Formats;
 import dev.nightmatica.job.Job;
 import dev.nightmatica.job.JobManager;
 import dev.nightmatica.paste.PasteJob;
+import dev.nightmatica.NmConfig;
+import dev.nightmatica.selection.Areas;
 import dev.nightmatica.selection.Selection;
 import dev.nightmatica.util.Cmd;
 import dev.nightmatica.util.Fmt;
@@ -89,6 +91,22 @@ public final class NmCommands {
                         .then(literal("here").executes(c -> ok(() -> Actions.load(file(c), false))))
                         .then(literal("original").executes(c -> ok(() -> Actions.load(file(c), true))))))
                 .then(literal("unload").executes(c -> ok(() -> { Actions.unload(); Nightmatica.msg("Placement removed."); })))
+                .then(literal("ghost").executes(c -> ok(dev.nightmatica.input.Keys::toggleGhost)))
+                .then(literal("layer")
+                        .then(literal("all").executes(c -> ok(() -> { NmConfig.get().layerMode = 0; NmConfig.save(); dev.nightmatica.render.Ghost.restart(); Nightmatica.msg("Showing every layer."); })))
+                        .then(literal("up").executes(c -> ok(() -> dev.nightmatica.render.Ghost.moveLayer(1))))
+                        .then(literal("down").executes(c -> ok(() -> dev.nightmatica.render.Ghost.moveLayer(-1))))
+                        .then(argument("number", IntegerArgumentType.integer(1)).executes(c -> ok(() -> withPlacement(p -> {
+                            NmConfig cfg = NmConfig.get();
+                            if (cfg.layerMode == 0) cfg.layerMode = 1;
+                            NmConfig.save();
+                            dev.nightmatica.render.Ghost.layer = Math.min(p.sizeY(), IntegerArgumentType.getInteger(c, "number")) - 1;
+                            dev.nightmatica.render.Ghost.restart();
+                        })))))
+                .then(literal("area")
+                        .then(literal("save").then(argument("name", StringArgumentType.greedyString()).executes(c -> ok(() -> Areas.save(StringArgumentType.getString(c, "name"))))))
+                        .then(literal("load").then(areaArg().executes(c -> ok(() -> withArea(c, Areas::select)))))
+                        .then(literal("delete").then(areaArg().executes(c -> ok(() -> withArea(c, a -> { Areas.delete(a); Nightmatica.msg("Area \"" + a.name + "\" removed."); }))))))
                 .then(literal("place")
                         .then(literal("here").executes(c -> ok(() -> withPlacement(p -> p.origin = Minecraft.getInstance().player.blockPosition()))))
                         .then(literal("original").executes(c -> ok(() -> withPlacement(p -> {
@@ -154,6 +172,17 @@ public final class NmCommands {
         });
     }
 
+    private static RequiredArgumentBuilder<FabricClientCommandSource, String> areaArg() {
+        return argument("name", StringArgumentType.greedyString()).suggests((c, b) -> suggest(b, Areas.here().stream().map(a -> a.name).toList()));
+    }
+
+    private static void withArea(CommandContext<FabricClientCommandSource> c, java.util.function.Consumer<Areas.Area> then) {
+        String n = StringArgumentType.getString(c, "name");
+        Areas.Area a = Areas.find(n);
+        if (a == null) Nightmatica.bad("No area called \"" + n + "\" in this world.");
+        else then.accept(a);
+    }
+
     private static boolean StringReaderOk(String s) {
         if (s.isEmpty()) return false;
         for (int i = 0; i < s.length(); i++) if (!com.mojang.brigadier.StringReader.isAllowedInUnquotedString(s.charAt(i))) return false;
@@ -170,7 +199,7 @@ public final class NmCommands {
     private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggest(
             com.mojang.brigadier.suggestion.SuggestionsBuilder b, List<String> opts) {
         String rem = b.getRemaining().toLowerCase();
-        for (String o : opts) if (o.startsWith(rem)) b.suggest(o);
+        for (String o : opts) if (o.toLowerCase().startsWith(rem)) b.suggest(o);
         return b.buildFuture();
     }
 

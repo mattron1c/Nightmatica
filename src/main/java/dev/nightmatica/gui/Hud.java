@@ -21,13 +21,21 @@ public final class Hud {
         Minecraft mc = Minecraft.getInstance();
         if (MC.hideGui() || mc.player == null || !NmConfig.get().showHud) return;
         Font f = mc.font;
+        Ui.frame();
+        int left = 6;
         if (Wand.holding()) {
             String s = Selection.complete()
                     ? "☾ " + Fmt.dims(Selection.sizeX(), Selection.sizeY(), Selection.sizeZ()) + "  ·  " + Fmt.compact(Selection.volume()) + " blocks"
                     : "☾ Wand: left-click pos1, right-click pos2";
-            int w = f.width(s) + 12;
+            int w = Ui.w(s) + 12;
             Ui.panel(g, 6, 6, w, 16, 1f);
-            g.drawString(f, s, 12, 10, Theme.TEXT, false);
+            left = 26;
+            Ui.text(g, f, s, 12, 10, Theme.TEXT, false);
+        }
+        String ghost = dev.nightmatica.render.Ghost.status();
+        if (ghost != null) {
+            Ui.panel(g, 6, left, Ui.w(ghost) + 12, 16, 1f);
+            Ui.text(g, f, ghost, 12, left + 4, Theme.TEXT, false);
         }
         List<Job> jobs = JobManager.recent(6000);
         if (jobs.isEmpty()) return;
@@ -46,13 +54,13 @@ public final class Hud {
                 case WAITING -> Theme.WARN;
                 default -> Theme.ACCENT;
             };
-            g.drawString(f, Ui.clip(f, j.title, w - 50), x + 7, y + 5, Theme.alpha(Theme.TEXT, a), false);
+            Ui.text(g, f, Ui.clip(f, j.title, w - 50), x + 7, y + 5, Theme.alpha(Theme.TEXT, a), false);
             String pct = j.finished() ? (j.state() == Job.State.DONE ? "✔" : "✖") : Math.round(j.fraction() * 100) + "%";
-            g.drawString(f, pct, x + w - 7 - f.width(pct), y + 5, Theme.alpha(accent, a), false);
+            Ui.text(g, f, pct, x + w - 7 - Ui.w(pct), y + 5, Theme.alpha(accent, a), false);
             String line = j.finished() ? j.result() : j.stage() + (j.detail().isEmpty() ? "" : " · " + j.detail());
             long eta = j.etaMs();
             if (!j.finished() && eta > 0) line += " · " + Fmt.duration(eta) + " left";
-            g.drawString(f, Ui.clip(f, line, w - 14), x + 7, y + 16, Theme.alpha(Theme.MUTED, a), false);
+            Ui.text(g, f, Ui.clip(f, line, w - 14), x + 7, y + 16, Theme.alpha(Theme.MUTED, a), false);
             Ui.bar(g, x + 7, y + 28, w - 14, 2, (float) j.fraction(), Theme.alpha(accent, a));
             y += 38;
         }

@@ -124,7 +124,7 @@ public final class Model3D {
         return (argb & 0xFF000000) | (r << 16) | (g << 8) | b;
     }
 
-    private static int colorOf(BlockState s) {
+    public static int colorOf(BlockState s) {
         try {
             if (s == null || s.isAir()) return 0;
             MapColor m = s.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
@@ -170,7 +170,7 @@ public final class Model3D {
         if (BUILDING.containsKey(k)) return Status.BUILDING;
         if (FAILED.containsKey(k) && !force) return Status.FAILED;
         // a schematic that is loaded already needs no second read
-        var pl = Actions.placement;
+        var pl = Actions.edited ? null : Actions.placement;
         Clip loaded = pl != null && pl.file != null && pl.file.toAbsolutePath().normalize().equals(p.toAbsolutePath().normalize()) ? pl.clip : null;
         if (loaded == null && size > AUTO_BYTES && !force) return Status.TOO_BIG;
         BUILDING.put(k, true);

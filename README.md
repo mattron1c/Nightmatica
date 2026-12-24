@@ -29,6 +29,8 @@ It is written from scratch. It does not contain or need Litematica or MaLiLib.
 | **Pastes in about a second** | In singleplayer, whole chunks are written at once on all CPU cores. |
 | **Replaces the area completely** | Air in the schematic clears what was there. Turn it off to choose what gets replaced. |
 | **Reads and writes three formats** | `.nightmatic`, `.schem` (WorldEdit, FAWE) and `.litematic`, converted either way with one click. |
+| **Ghost blocks** | Blocks that are still missing show see-through in the world, and wrong ones turn red. Go layer by layer to build by hand. |
+| **Swaps blocks** | Replace one block with another in a loaded schematic, then save the result as a copy. |
 | **Shows it in 3D first** | Every schematic gets a model you can turn and zoom. |
 | **Keeps your Litematica files** | It imports your existing schematics, and they stay after you remove Litematica. |
 | **Undo and verify** | Undo your last 5 pastes, or outline every block that differs from the schematic. |
@@ -44,16 +46,16 @@ Get the jar for your Minecraft version from the **[latest release](https://githu
 
 | Minecraft | Jar |
 |---|---|
-| 1.21, 1.21.1 | [Nightmatica-V7-mc1.21-1.21.1.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21-1.21.1.jar) |
-| 1.21.2, 1.21.3 | [Nightmatica-V7-mc1.21.2-1.21.3.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21.2-1.21.3.jar) |
-| 1.21.4 | [Nightmatica-V7-mc1.21.4.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21.4.jar) |
-| 1.21.5 | [Nightmatica-V7-mc1.21.5.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21.5.jar) |
-| 1.21.6 to 1.21.8 | [Nightmatica-V7-mc1.21.6-1.21.8.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21.6-1.21.8.jar) |
-| 1.21.9, 1.21.10 | [Nightmatica-V7-mc1.21.9-1.21.10.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21.9-1.21.10.jar) |
-| 1.21.11 | [Nightmatica-V7-mc1.21.11.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc1.21.11.jar) |
-| 26.1 to 26.1.2 | [Nightmatica-V7-mc26.1-26.1.2.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc26.1-26.1.2.jar) |
-| 26.2 | [Nightmatica-V7-mc26.2.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc26.2.jar) |
-| 26.3 | [Nightmatica-V7-mc26.3.jar](https://github.com/mattron1c/Nightmatica/releases/download/v7/Nightmatica-V7-mc26.3.jar) |
+| 1.21, 1.21.1 | [Nightmatica-V8-mc1.21-1.21.1.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21-1.21.1.jar) |
+| 1.21.2, 1.21.3 | [Nightmatica-V8-mc1.21.2-1.21.3.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21.2-1.21.3.jar) |
+| 1.21.4 | [Nightmatica-V8-mc1.21.4.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21.4.jar) |
+| 1.21.5 | [Nightmatica-V8-mc1.21.5.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21.5.jar) |
+| 1.21.6 to 1.21.8 | [Nightmatica-V8-mc1.21.6-1.21.8.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21.6-1.21.8.jar) |
+| 1.21.9, 1.21.10 | [Nightmatica-V8-mc1.21.9-1.21.10.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21.9-1.21.10.jar) |
+| 1.21.11 | [Nightmatica-V8-mc1.21.11.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc1.21.11.jar) |
+| 26.1 to 26.1.2 | [Nightmatica-V8-mc26.1-26.1.2.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc26.1-26.1.2.jar) |
+| 26.2 | [Nightmatica-V8-mc26.2.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc26.2.jar) |
+| 26.3 | [Nightmatica-V8-mc26.3.jar](https://github.com/mattron1c/Nightmatica/releases/download/v8/Nightmatica-V8-mc26.3.jar) |
 
 Older versions, back to V1, are on the [releases page](https://github.com/mattron1c/Nightmatica/releases).
 
@@ -79,9 +81,6 @@ Made a mistake? `/nm undo` puts the old blocks back. All commands, settings and 
 
 It needs Paper 1.21.11 and Java 21. By default only operators can use it. See the **[server guide](server/README.md)** for commands, permissions and speed tips.
 
-> [!NOTE]
-> The mod's menus still call the plugin **FAWE-Night**, its old name. It is the same thing.
-
 Without the plugin you can still paste if you are an operator: the mod then uses `/fill` and `/setblock`, which is slower.
 
 ## How fast is it?
@@ -103,7 +102,9 @@ On a server, FAWE's `parallel-threads` setting makes the biggest difference. The
   <img src="docs/images/home.png" width="49%" alt="Home page">
   <img src="docs/images/viewer.png" width="49%" alt="Large 3D viewer showing an island">
   <img src="docs/images/save.png" width="49%" alt="Save page with format choices">
-  <img src="docs/images/appearance.png" width="49%" alt="Appearance page with six accent colours">
+  <img src="docs/images/appearance.png" width="49%" alt="Appearance page with eight accent colours and glass settings">
+  <img src="docs/images/tools.png" width="49%" alt="Tools page with the material list and block swap">
+  <img src="docs/images/search.png" width="49%" alt="Quick search over pages, actions and schematics">
 </p>
 
 ## Questions

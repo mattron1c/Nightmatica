@@ -39,10 +39,35 @@ public final class WorldOverlay {
     private static Vec3 cam = Vec3.ZERO;
 
     //#if MC >= 12111
-    public static void register() {}
+    private static boolean perFrame = true;
 
-    /** Gizmos submitted during the client tick stay visible until the next one. */
+    /**
+     * Shapes are handed over with every frame. Handing them over once per tick looks the same, except while a
+     * server has its ticks frozen: then the game neither shows nor forgets them, and they pile up.
+     */
+    public static void register() {
+        //#if MC >= 260100
+        net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.END_EXTRACTION.register(ctx -> frame());
+        //#else
+        net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents.END_EXTRACTION.register(ctx -> frame());
+        //#endif
+    }
+
+    private static void frame() {
+        if (!perFrame) return;
+        try { draw(); }
+        catch (Throwable t) {
+            perFrame = false;
+            dev.nightmatica.Nightmatica.LOG.warn("Drawing boxes per frame does not work here, going back to once per tick", t);
+        }
+    }
+
     public static void tick() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!perFrame && mc.level != null && mc.level.tickRateManager().runsNormally()) draw();
+    }
+
+    private static void draw() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || MC.hideGui()) return;
         cam = mc.player.getEyePosition();
@@ -52,6 +77,10 @@ public final class WorldOverlay {
     private static void box(double x0, double y0, double z0, double x1, double y1, double z1, int color, float faceAlpha, float width) {
         AABB b = new AABB(x0, y0, z0, x1, y1, z1);
         Gizmos.cuboid(b, faceAlpha > 0 ? GizmoStyle.strokeAndFill(color, width, withAlpha(color, faceAlpha)) : GizmoStyle.stroke(color, width));
+    }
+
+    private static void faces(double x0, double y0, double z0, double x1, double y1, double z1, int color) {
+        Gizmos.cuboid(new AABB(x0, y0, z0, x1, y1, z1), GizmoStyle.fill(color));
     }
 
     private static void text(double x, double y, double z, String s, int color, float size) {
@@ -69,8 +98,10 @@ public final class WorldOverlay {
     public static void register() {
         //#if MC >= 12109
         WorldRenderEvents.BEFORE_TRANSLUCENT.register(ctx -> render(ctx.matrices()));
+        WorldRenderEvents.END_MAIN.register(ctx -> labels(ctx.matrices()));
         //#else
         WorldRenderEvents.BEFORE_DEBUG_RENDER.register(ctx -> render(ctx.matrixStack()));
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(ctx -> labels(ctx.matrixStack()));
         //#endif
     }
 
@@ -78,12 +109,28 @@ public final class WorldOverlay {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || MC.hideGui()) return;
         var camera = mc.gameRenderer.getMainCamera();
+        waiting.clear();
         cam = camera.getPosition();
         orientation = camera.rotation();
         ps = stack != null ? stack : new PoseStack();
         MultiBufferSource.BufferSource src = mc.renderBuffers().bufferSource();
         buffers = src;
         drawAll();
+        src.endBatch();
+        ps = null;
+        buffers = null;
+    }
+
+    /** Labels wait until the water is drawn, otherwise it would cover them. */
+    private static final java.util.List<Runnable> waiting = new java.util.ArrayList<>();
+
+    private static void labels(PoseStack stack) {
+        if (waiting.isEmpty()) return;
+        MultiBufferSource.BufferSource src = Minecraft.getInstance().renderBuffers().bufferSource();
+        ps = stack != null ? stack : new PoseStack();
+        buffers = src;
+        for (Runnable r : waiting) r.run();
+        waiting.clear();
         src.endBatch();
         ps = null;
         buffers = null;
@@ -102,16 +149,7 @@ public final class WorldOverlay {
         float x0 = (float) (wx0 - cam.x), y0 = (float) (wy0 - cam.y), z0 = (float) (wz0 - cam.z);
         float x1 = (float) (wx1 - cam.x), y1 = (float) (wy1 - cam.y), z1 = (float) (wz1 - cam.z);
         PoseStack.Pose p = ps.last();
-        if (faceAlpha > 0) {
-            VertexConsumer q = buffers.getBuffer(RenderType.debugQuads());
-            int c = withAlpha(color, faceAlpha);
-            quad(q, p, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, c);
-            quad(q, p, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, c);
-            quad(q, p, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, c);
-            quad(q, p, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, c);
-            quad(q, p, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, c);
-            quad(q, p, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, c);
-        }
+        if (faceAlpha > 0) faces(wx0, wy0, wz0, wx1, wy1, wz1, withAlpha(color, faceAlpha));
         VertexConsumer v = buffers.getBuffer(RenderType.lines());
         line(v, p, x0, y0, z0, x1, y0, z0, color); line(v, p, x0, y1, z0, x1, y1, z0, color);
         line(v, p, x0, y0, z1, x1, y0, z1, color); line(v, p, x0, y1, z1, x1, y1, z1, color);
@@ -119,6 +157,19 @@ public final class WorldOverlay {
         line(v, p, x0, y0, z1, x0, y1, z1, color); line(v, p, x1, y0, z1, x1, y1, z1, color);
         line(v, p, x0, y0, z0, x0, y0, z1, color); line(v, p, x1, y0, z0, x1, y0, z1, color);
         line(v, p, x0, y1, z0, x0, y1, z1, color); line(v, p, x1, y1, z0, x1, y1, z1, color);
+    }
+
+    private static void faces(double wx0, double wy0, double wz0, double wx1, double wy1, double wz1, int c) {
+        float x0 = (float) (wx0 - cam.x), y0 = (float) (wy0 - cam.y), z0 = (float) (wz0 - cam.z);
+        float x1 = (float) (wx1 - cam.x), y1 = (float) (wy1 - cam.y), z1 = (float) (wz1 - cam.z);
+        PoseStack.Pose p = ps.last();
+        VertexConsumer q = buffers.getBuffer(RenderType.debugStructureQuads());
+        quad(q, p, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, c);
+        quad(q, p, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, c);
+        quad(q, p, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, c);
+        quad(q, p, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, c);
+        quad(q, p, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, c);
+        quad(q, p, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, c);
     }
 
     private static void quad(VertexConsumer q, PoseStack.Pose p, float ax, float ay, float az, float bx, float by, float bz,
@@ -130,6 +181,10 @@ public final class WorldOverlay {
     }
 
     private static void text(double x, double y, double z, String s, int color, float size) {
+        waiting.add(() -> textNow(x, y, z, s, color, size));
+    }
+
+    private static void textNow(double x, double y, double z, String s, int color, float size) {
         Font font = Minecraft.getInstance().font;
         double dist = Math.sqrt(cam.distanceToSqr(x, y, z));
         float scale = (float) Math.min(3.5, 0.025 * Math.max(1.0, dist / 9.0) * size * NmConfig.get().labelScale);
@@ -169,6 +224,12 @@ public final class WorldOverlay {
             region(a, b, withAlpha(cfg.placementColor, pulse), cfg.renderFaces ? 0.05f : 0f, 2.0f);
             marker(a, 0xFF6FD3FF, "⌂");
             if (cfg.renderLabels) labels(a, b, cfg.placementColor, pl.name + rotLabel(pl));
+        }
+        if (pl != null && cfg.ghost) for (int i = 0, n = Ghost.at.size(); i < n; i++) {
+            long k = Ghost.at.getLong(i);
+            int c = Ghost.color.getInt(i), x = BlockPos.getX(k), y = BlockPos.getY(k), z = BlockPos.getZ(k);
+            if (c == 0) faces(x - 0.01, y - 0.01, z - 0.01, x + 1.01, y + 1.01, z + 1.01, withAlpha(0xFFFF3B52, 0.3f + 0.15f * pulse));
+            else faces(x + 0.06, y + 0.06, z + 0.06, x + 0.94, y + 0.94, z + 0.94, withAlpha(c, 0.5f));
         }
         dev.nightmatica.paste.VerifyJob.Result vr = dev.nightmatica.paste.VerifyJob.last;
         if (vr != null && vr.dimension().equals(dim) && vr.total() > 0) {

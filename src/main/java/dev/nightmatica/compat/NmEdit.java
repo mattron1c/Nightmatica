@@ -9,10 +9,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiGraphics;
 //#endif
 
-/** Vanilla text box with a hook to draw a themed frame behind the text. */
+/** Vanilla text box (typing, selecting and the clipboard work as usual) that draws itself. */
 public abstract class NmEdit extends EditBox {
     protected NmEdit(Font f, int x, int y, int w, int h, String label) { super(f, x, y, w, h, Component.literal(label)); }
 
+    /** Draws the box and its text. */
     protected abstract void frame(Gfx g, int mx, int my);
 
     private boolean digits;
@@ -27,13 +28,11 @@ public abstract class NmEdit extends EditBox {
     @Override
     public void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float pt) {
         frame(new Gfx(g), mx, my);
-        super.extractWidgetRenderState(g, mx, my, pt);
     }
     //#else
     @Override
     public void renderWidget(GuiGraphics g, int mx, int my, float pt) {
         frame(new Gfx(g), mx, my);
-        super.renderWidget(g, mx, my, pt);
     }
     //#endif
 }

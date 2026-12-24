@@ -54,6 +54,7 @@ public final class NightmaticaClient implements ClientModInitializer {
                 ContainerMemory.tick();
                 dev.nightmatica.gui.MenuMusic.tick();
                 Keys.tick(mc);
+                dev.nightmatica.render.Ghost.tick();
                 WorldOverlay.tick();
             } catch (Throwable t) {
                 Nightmatica.LOG.error("Nightmatica tick failed", t);
