@@ -1,0 +1,45 @@
+name: NightmaticaSRV
+version: '${version}'
+main: dev.nightmatica.srv.NightmaticaSRV
+api-version: '1.21'
+depend: [FastAsyncWorldEdit]
+# the old name of this plugin: load after it, so a leftover jar is noticed
+softdepend: [FAWE-Night]
+author: mattron1c
+website: https://github.com/mattron1c/Nightmatica
+description: Server half of the Nightmatica mod - uploads, fast server-side pasting, .nightmatic and .litematic for FAWE.
+commands:
+  nightmaticasrv:
+    description: NightmaticaSRV commands
+    usage: /nightmaticasrv help
+    aliases: [fn, nsrv, fawenight]
+permissions:
+  nightmatica.use:
+    description: list, info, load and preview schematics
+    default: op
+  nightmatica.upload:
+    description: upload schematics from the Nightmatica mod
+    default: op
+  nightmatica.paste:
+    description: paste schematics server-side (from the mod or /fn paste)
+    default: op
+  nightmatica.admin:
+    description: everything, unlimited pastes, optimizer and reload
+    default: op
+    children:
+      nightmatica.use: true
+      nightmatica.upload: true
+      nightmatica.paste: true
+  # permission names of FAWE-Night V1 and V2, still accepted
+  fawenight.use:
+    default: false
+    children: {nightmatica.use: true}
+  fawenight.upload:
+    default: false
+    children: {nightmatica.upload: true}
+  fawenight.paste:
+    default: false
+    children: {nightmatica.paste: true}
+  fawenight.admin:
+    default: false
+    children: {nightmatica.admin: true}

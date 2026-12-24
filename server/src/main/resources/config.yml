@@ -1,0 +1,66 @@
+# NightmaticaSRV - server half of the Nightmatica mod, runs alongside FastAsyncWorldEdit.
+
+uploads:
+  # Largest schematic a client may upload, in MB.
+  max-size-mb: 512
+  # Sub-folder of FAWE's schematics folder that uploads are stored in
+  # (with per-player schematics enabled in FAWE it is inside the player's own folder).
+  folder: uploads
+  # Delete uploads older than this many days (0 = keep forever).
+  expire-days: 0
+  # Uploads running at the same time per player.
+  per-player: 1
+
+paste:
+  # Pastes running at the same time on the whole server (more are queued).
+  concurrent: 1
+  # Wait (up to 5 s) before starting a paste while the server's MSPT is above this.
+  wait-mspt: 45.0
+  # Players without nightmatica.admin get FAWE's normal limits; admins paste unlimited.
+  admin-unlimited: true
+  # Show a boss bar with paste progress.
+  bossbar: true
+  # Paste on all FAWE queue threads (queue.parallel-threads in FAWE's config). false = FAWE's own one-thread copy.
+  fast: true
+  # Lighting after a paste: fawe (FAWE's own setting), none (fastest, light fixes itself as chunks update),
+  # optimal or all.
+  relight: fawe
+  # Decoded schematics kept in memory, so pasting the same file again skips loading it. Measured in blocks
+  # (FAWE stores about 2 bytes per block, so 16,000,000 is about 32 MB at most). max-files 0 turns it off.
+  cache:
+    max-blocks: 16000000
+    max-blocks-per-file: 8000000
+    max-files: 4
+    minutes: 10
+
+formats:
+  # Threads used to decompress / compress .nightmatic files (0 = automatic: half the cores, at most 4).
+  threads: 0
+  # Compression level for .nightmatic files written by //schem save (1-9).
+  compression: 6
+
+upgrade:
+  # On start-up, fix .schem files that were saved by Nightmatica V1-V3 so FAWE loads their entities.
+  # Originals are copied to <schematics>/.fawenight-backup/.
+  fix-old-schematics: true
+
+optimizer:
+  enabled: true
+  # Lower each player's chunk SEND distance step by step while MSPT is above "high",
+  # and raise it again when MSPT falls under "low". Simulation distance (mobs, redstone,
+  # combat) is never touched, and players in PvP are skipped entirely.
+  dynamic-send-distance: true
+  high-mspt: 45.0
+  low-mspt: 35.0
+  min-send-distance: 6
+  # Ramp a joining player's send distance up over a few seconds, so the first chunks around
+  # them arrive sooner instead of competing with the whole view area.
+  join-ramp: true
+  # Players who have not moved for this many minutes get the minimum send distance (0 = off).
+  afk-minutes: 5
+  # Generate/load chunks ahead of players flying with elytra or riding fast, asynchronously.
+  predictive-preload: true
+  preload-seconds-ahead: 3
+  preload-chunks-per-tick: 4
+  # Seconds after taking or dealing player damage during which a player is never touched.
+  combat-seconds: 15
