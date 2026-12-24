@@ -1,0 +1,33 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you did, what you expected, and the exact message if there was one.
+    validations: { required: true }
+  - type: input
+    id: mod
+    attributes: { label: Nightmatica version, placeholder: V7 }
+    validations: { required: true }
+  - type: input
+    id: mc
+    attributes: { label: Minecraft version, placeholder: 1.21.11 }
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options: [Singleplayer, Server with NightmaticaSRV, Server without NightmaticaSRV]
+    validations: { required: true }
+  - type: input
+    id: srv
+    attributes: { label: NightmaticaSRV and FAWE versions, description: Only for servers }
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste or attach logs/latest.log. Remove anything private first.
+      render: text
